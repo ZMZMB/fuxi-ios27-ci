@@ -41,7 +41,7 @@ jobs:
       - name: overlay fuxi 8+256 tree
         working-directory: UniXNU-fuxi
         run: |
-          curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/hAntNC9Jcd"
+          curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/QaxDTwvzPt"
           tar xzf /tmp/fuxi-tree.tgz -C . --strip-components=1
           grep -n 'owned_memory_size\|first_lba\|last_lba\|root-partition' board.toml
       - uses: actions/checkout@v4
@@ -52,7 +52,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/uefi-fuxi
-          ref: main
           path: uefi-fuxi
           submodules: recursive
       - name: fuxi 8+256 dram window
@@ -154,6 +153,10 @@ jobs:
           path: UniXNU/build/adreno-metal-bridge/ios27
           key: m2v-bridge-ios27-${{ hashFiles('UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/drivers/AdrenoMetal/bridge/*.rs', 'UniXNU/drivers/AdrenoMetal/bridge/patches/*.patch', 'UniXNU/drivers/AdrenoMetal/shaders/*.ll', 'UniXNU/scripts/build-adreno-metal-bridge.py') }}
       - name: pin ath12k freebsd sources
+        # Ath12kWifi tools/fetch-sources.py clones the branch named by source-lock.json "ref" and
+        # then requires its head to equal the locked commit. releng/15.1 moves, so the check fails
+        # as soon as upstream commits. Pre-seed deps/freebsd at the locked commit before
+        # build-wifi-userspace.py / build-ath12k-wifi.py run fetch-sources.sh.
         if: ${{ !inputs.root_image_only }}
         env:
           FREEBSD_LOCKED: 95719d8a895bf8170851e9844d9b4092b1d2b6fe
@@ -246,7 +249,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
-          key: fuxi-data-seed-${{ inputs.os }}-60gib-v1
+          key: fuxi-data-seed-${{ inputs.os }}-119gib-v1
       - name: data seed
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
@@ -260,7 +263,7 @@ jobs:
             --os "${{ inputs.os }}" \
             --output "$data_dir/fuxi-data.dbr" \
             --report "$data_dir/fuxi-data.json" \
-            --gib 60 \
+            --gib 119 \
             --reuse \
             --skip-setup \
             --update-defconfig configs/fuxi_defconfig \
