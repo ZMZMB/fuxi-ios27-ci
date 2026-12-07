@@ -21,13 +21,17 @@ on:
         description: "Fast path: skip XNU/UEFI build and only build userdata-root-sparse.img against pinned policies"
         type: boolean
         default: false
+      ref:
+        description: "Upstream UniXNU-fuxi ref (branch, tag or sha). Empty = pinned overlay tree. 8+256 adaptations are applied by .github/scripts/apply-8plus256.py"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   package:
@@ -36,14 +40,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: UniXNU-fuxi
-          submodules: recursive
-      - name: overlay fuxi 8+256 tree
-        working-directory: UniXNU-fuxi
+          path: ci
+      - name: fuxi 8+256 tree (upstream ref + apply-8plus256.py)
         run: |
-          curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/4Djv95JJlM"
-          tar xzf /tmp/fuxi-tree.tgz -C . --strip-components=1
-          grep -n 'owned_memory_size\|first_lba\|last_lba\|root-partition' board.toml
+          set -euo pipefail
+          ref="${{ inputs.ref }}"
+          if [ -n "$ref" ]; then
+            echo "tree: Mrioosts/UniXNU-fuxi @ $ref"
+            rm -rf UniXNU-fuxi
+            git init -q UniXNU-fuxi
+            git -C UniXNU-fuxi remote add origin https://github.com/Mrioosts/UniXNU-fuxi.git
+            git -C UniXNU-fuxi fetch -q --depth 1 origin "$ref"
+            git -C UniXNU-fuxi checkout -q FETCH_HEAD
+          else
+            echo "tree: pinned overlay (aka.doubaocdn.com/s/4Djv95JJlM)"
+            mkdir -p UniXNU-fuxi
+            curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/4Djv95JJlM"
+            tar xzf /tmp/fuxi-tree.tgz -C UniXNU-fuxi --strip-components=1
+          fi
+          python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
+          grep -n 'owned_memory_size\|first_lba\|last_lba\|size_mib' UniXNU-fuxi/board.toml
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
@@ -354,3 +370,4 @@ jobs:
             UniXNU/out/fuxi/*/*/fuxi-root/policies/**
             UniXNU/out/fuxi/*/*/gpuaddon.json
             UniXNU/out/fuxi/*/*/package.manifest.json
+
