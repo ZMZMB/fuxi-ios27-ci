@@ -41,7 +41,7 @@ jobs:
       - name: overlay fuxi 8+256 tree
         working-directory: UniXNU-fuxi
         run: |
-          curl -fsSL --http1.1 -A "Mozilla/5.0" -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/zq6RMbyiaF"
+          curl -fsSL --http1.1 -A "Mozilla/5.0" -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/BmJJggiscm"
           tar xzf /tmp/fuxi-tree.tgz -C . --strip-components=1
           grep -n 'owned_memory_size\|first_lba\|last_lba\|root-partition' board.toml
       - uses: actions/checkout@v4
