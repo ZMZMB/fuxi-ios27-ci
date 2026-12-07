@@ -55,7 +55,7 @@ jobs:
           else
             echo "tree: pinned overlay (aka.doubaocdn.com/s/4Djv95JJlM)"
             mkdir -p UniXNU-fuxi
-            curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/v8PoTWepXZ"
+            curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/WZZ932Fhgg"
             tar xzf /tmp/fuxi-tree.tgz -C UniXNU-fuxi --strip-components=1
           chmod +x UniXNU-fuxi/scripts/*.sh UniXNU-fuxi/scripts/*.py 2>/dev/null || true
           fi
