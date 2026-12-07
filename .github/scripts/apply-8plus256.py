@@ -37,6 +37,42 @@ DTS_NEW = "reg = <0x8 0xc0004000 0x1 0x3FFFB000>;"
 ZAP_SHA256 = "e940d474f755db3da655fcdd69a24c35d306e588b22121eb1505d7a5c132fe61"
 ZAP_BYTES = "12088"
 
+WATCHDOG_PANIC = ('\tif (policy_error) panic("sheng watchdog launch policy failed: %d", '
+                  'policy_error);')
+WATCHDOG_PRINTF = ('\tif (policy_error) printf("fuxi launch policy failed: %d '
+                   '(continuing)\\n", policy_error);')
+
+
+def hunk_body_counts(patch_text):
+    """(old, new) line counts actually present in each hunk body, in order."""
+    out = []
+    lines = patch_text.split("\n")
+    cur = None
+    for line in lines:
+        if line.startswith("@@"):
+            if cur is not None:
+                out.append(tuple(cur))
+            cur = [0, 0]
+            continue
+        if line.startswith("diff --git"):
+            if cur is not None:
+                out.append(tuple(cur))
+                cur = None
+            continue
+        if cur is None:
+            continue
+        ch = line[:1]
+        if ch == " ":
+            cur[0] += 1
+            cur[1] += 1
+        elif ch == "-":
+            cur[0] += 1
+        elif ch == "+":
+            cur[1] += 1
+    if cur is not None:
+        out.append(tuple(cur))
+    return out
+
 changes = []
 problems = []
 
@@ -153,6 +189,32 @@ def main():
                         "FUXI_ZAP_BYTES = " + ZAP_BYTES,
                         "adreno740 FUXI_ZAP_BYTES", args.check)
         write(kits_path, kits, args.check)
+
+    # ---- watchdog: a failed launch policy must not panic --------------------
+    # Upstream panics in kern_exec.c (that is v30's black screen at 9374);
+    # V14 printed and continued. Same one-line change, applied to the XNU patch.
+    wd_path = root / "patches" / "xnu" / "fuxi-watchdog-policy.patch"
+    if not wd_path.is_file():
+        problems.append("missing file: %s" % wd_path)
+    else:
+        # byte-faithful: this file is CRLF and must stay CRLF for patch(1)
+        wd = wd_path.read_bytes().decode("utf-8")
+        nl = "\r\n" if "\r\n" in wd else "\n"
+        if "fuxi launch policy failed" in wd:
+            changes.append("watchdog patch: already non-fatal")
+        elif (" " + WATCHDOG_PANIC) in wd:
+            wd2 = wd.replace(" " + WATCHDOG_PANIC,
+                             "-" + WATCHDOG_PANIC + nl + "+" + WATCHDOG_PRINTF, 1)
+            if hunk_body_counts(wd2) != hunk_body_counts(wd):
+                problems.append("watchdog patch rewrite changed hunk geometry: %s -> %s"
+                                % (hunk_body_counts(wd), hunk_body_counts(wd2)))
+            else:
+                changes.append("watchdog patch: panic -> printf (continuing), geometry %s unchanged"
+                               % (hunk_body_counts(wd2),))
+                if not args.check:
+                    wd_path.write_bytes(wd2.encode("utf-8"))
+        else:
+            problems.append("watchdog patch: the policy panic line is not where it was")
 
     # ---- report -------------------------------------------------------------
     for line in changes:
