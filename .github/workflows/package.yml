@@ -247,6 +247,9 @@ jobs:
               '  "VirtualAudio,35ae74,c0010036,1f2003d5",\n'
               '  # round 67: the speaker-protection audit terminates audiomxd when a VAD is routed to the speaker; drop its branch (0x173350).\n'
               '  "VirtualAudio,173350,801d0035,1f2003d5",\n'
+              '  # acoustic-id 8023: VirtualAudio caches "spatial/cinematic recording capable" = helper() && (acoustic-id >> 4) > 500;\n'
+              '  # 8023 >> 4 = 501 would build the spatial-recording subport and throw, so force that cached load (0x31c354) to 0.\n'
+              '  "VirtualAudio,31c354,60425639,00008052",\n'
           )
           if 'VirtualAudio,1460b4' in text:
               print('VirtualAudio fixups already present')
@@ -256,6 +259,23 @@ jobs:
                   raise SystemExit('board.toml: text_fixups anchor missing')
               path.write_text(text.replace(anchor, anchor + block, 1))
           print('VirtualAudio fixups:', path.read_text().count('VirtualAudio,'))
+          import re
+          profile = Path('UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml')
+          ptext = profile.read_text()
+          if '\n[adt.product.audio.u32]' in ptext:
+              print('acoustic-id already present')
+          else:
+              ptext, removed = re.subn(r'(?m)^# Do NOT set \[adt\.product\.audio\.u32\].*(?:\n#.*)*\n?', '', ptext)
+              print('stale acoustic-id comment removed:', removed)
+              ptext += (
+                  '\n# fuxi audio: /product/audio acoustic-id is MobileGestalt AcousticID. VirtualAudio reads its tuning\n'
+                  '# directory from it (/System/Library/Audio/Tunings/AID8023, the only one on 24A446) and builds the\n'
+                  '# speaker VAD graph with it. board.toml removes the 0x31c354 cinematic-recording branch it would trip.\n'
+                  '[adt.product.audio.u32]\n'
+                  '"acoustic-id" = 8023\n'
+              )
+              profile.write_text(ptext)
+          print('acoustic-id:', '8023' in profile.read_text())
           PY
           tail -3 "$series"
       - uses: actions/checkout@v4
@@ -282,7 +302,7 @@ jobs:
               '\t\tif (vp == NULLVP || vp->v_name == NULL || strcmp(vp->v_name, f->name) != 0) {',
               '\t\t\tif (f->offset >= page_offset && f->offset + f->length <= page_offset + PAGE_SIZE &&',
               '\t\t\t    strcmp(f->name, "VirtualAudio") == 0 && vp != NULLVP && vp->v_name != NULL &&',
-              '\t\t\t    (strncmp(vp->v_name, "Virtual", 7) == 0 || strncmp(vp->v_name, "dyld_shared_cache", 17) == 0)) {',
+              '\t\t\t    strncmp(vp->v_name, "Virtual", 7) == 0) {',
               '\t\t\t\tprintf("TEXTFIX name %s+0x%llx vnode=%s page=0x%llx\\n", f->name, (unsigned long long)f->offset,',
               '\t\t\t\t    vp->v_name, (unsigned long long)page_offset);',
               '\t\t\t}',
