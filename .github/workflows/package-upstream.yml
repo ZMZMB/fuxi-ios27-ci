@@ -110,7 +110,7 @@ jobs:
               raise SystemExit('Set repository secret FUXI_A740_ZAP_MBN_B64 to the base64-encoded Xiaomi 13 a740_zap.mbn.')
           blob = base64.b64decode(raw_b64)
           expected_bytes = 12088
-          expected_sha = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'
+          expected_sha = 'e940d474f755db3da655fcdd69a24c35d306e588b22121eb1505d7a5c132fe61'
           actual_sha = hashlib.sha256(blob).hexdigest()
           if len(blob) != expected_bytes or actual_sha != expected_sha:
               raise SystemExit(f'FUXI_A740_ZAP_MBN_B64 mismatch: got {len(blob)} bytes sha256={actual_sha}, want {expected_bytes} bytes sha256={expected_sha}')
