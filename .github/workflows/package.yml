@@ -55,12 +55,262 @@ jobs:
           else
             echo "tree: pinned overlay (aka.doubaocdn.com/s/4Djv95JJlM)"
             mkdir -p UniXNU-fuxi
-            curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/sz0A2W4TBF"
+            curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/4Djv95JJlM"
             tar xzf /tmp/fuxi-tree.tgz -C UniXNU-fuxi --strip-components=1
-          chmod +x UniXNU-fuxi/scripts/*.sh UniXNU-fuxi/scripts/*.py 2>/dev/null || true
           fi
           python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
           grep -n 'owned_memory_size\|first_lba\|last_lba\|size_mib' UniXNU-fuxi/board.toml
+      - name: login vmm-present proc filter
+        # Apple ID / FairPlay daemons must see a physical device. AMFI keeps reading
+        # /defaults/vmm-present directly, so this only scopes kern.hv_vmm_present.
+        run: |
+          set -euo pipefail
+          install -m 0644 ci/.github/patches/fuxi-vmm-present-proc-filter.patch \
+            UniXNU-fuxi/patches/xnu/fuxi-vmm-present-proc-filter.patch
+          series=UniXNU-fuxi/patches/xnu/series
+          grep -qx 'fuxi-vmm-present-proc-filter.patch' "$series" || \
+            printf '%s\n' 'fuxi-vmm-present-proc-filter.patch' >> "$series"
+          tail -5 "$series"
+      - name: logdump daemon
+        # fuxi-logdump streams the unified log (akd/adid/fairplayd/...) to /dev/console as
+        # FXLOG lines and prints kern.hv_vmm_present, so the Apple ID failure has userspace
+        # evidence on the serial capture.
+        run: |
+          set -euo pipefail
+          install -m 0644 ci/.github/patches/fuxi-logdump.m UniXNU-fuxi/package/fuxi-logdump.m
+          patch -p1 -d UniXNU-fuxi < ci/.github/patches/fuxi-wifi-logdump.patch
+          grep -n 'fuxi-logdump' UniXNU-fuxi/scripts/build-wifi-userspace.py
+      - name: usb debug console
+        # v35 enabled qcom-usb-debug in its boot args; the pinned board.toml leaves it out,
+        # and without it there is no COM port to carry the FXLOG console lines.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/board.toml')
+          text = path.read_text()
+          if 'qcom-usb-debug=1' not in text:
+              # The 8plus256 thermal cap costs the 22 B this needs; the driver default (75 C) stays.
+              text = text.replace('  "cpufreq-boost-max-c=65",\n', '', 1)
+              anchor = '  "usb=1",\n'
+              if anchor not in text:
+                  raise SystemExit('board.toml: usb=1 anchor missing')
+              text = text.replace(anchor, anchor + '  "qcom-usb-debug=1",\n', 1)
+              path.write_text(text)
+          match = re.search(r'(?ms)^kernel_args\s*=\s*\[(.*?)^\]', text)
+          if not match:
+              raise SystemExit('board.toml: kernel_args missing')
+          argv = [v.strip().strip('"') for v in re.findall(r'"(?:[^"\\]|\\.)*"', match.group(1))]
+          line = ' '.join(argv)
+          print('kernel cmdline', len(line.encode()), 'B')
+          if 'qcom-usb-debug=1' not in line:
+              raise SystemExit('qcom-usb-debug=1 not in kernel_args')
+          if len(line.encode()) > 1000:
+              raise SystemExit('kernel cmdline over 1000 B')
+          PY
+          grep -n 'qcom-usb-debug' UniXNU-fuxi/board.toml
+      - name: video vpu port
+        # round 70/72: the pinned overlay carries the VideoToolbox kobject-grant patch but not the QcomIris VPU
+        # driver that defines native_vt_connect_granted. Port the driver, the VideoToolbox paravirtualization
+        # host and the probe from the pinned sheng tree, and wire them into libFuxiTouchHid.a (Bluetooth untouched).
+        env:
+          FUXI_VIDEO_SHA: 200dc7498907d477e9d787df5e1b5494d33a115d
+        run: |
+          set -euo pipefail
+          video=/tmp/fuxi-video
+          rm -rf "$video"
+          mkdir -p "$video"
+          curl -fsSL --retry 3 -o /tmp/fuxi-video.tgz \
+            "https://codeload.github.com/yigezhong011-ops/unixnu-fuxi/tar.gz/${FUXI_VIDEO_SHA}"
+          tar xzf /tmp/fuxi-video.tgz -C "$video" --strip-components=1
+          for f in drivers/QcomIris/kernel/VtParavirt.cpp drivers/QcomIris/kernel/VtHost.cpp \
+                   drivers/QcomIris/kernel/IrisMedia.cpp scripts/build-qcom-iris.py \
+                   package/VideoProbe.cpp package/VideoToolboxProbe.cpp; do
+            test -f "$video/$f" || { echo "missing $f in the video tree"; exit 1; }
+          done
+          mkdir -p UniXNU-fuxi/drivers
+          rm -rf UniXNU-fuxi/drivers/QcomIris
+          cp -R "$video/drivers/QcomIris" UniXNU-fuxi/drivers/QcomIris
+          install -m 0755 "$video/scripts/build-qcom-iris.py" UniXNU-fuxi/scripts/build-qcom-iris.py
+          install -m 0644 "$video/package/VideoProbe.cpp" UniXNU-fuxi/package/VideoProbe.cpp
+          install -m 0644 "$video/package/VideoToolboxProbe.cpp" UniXNU-fuxi/package/VideoToolboxProbe.cpp
+          # The prelinked __DATA mapping has 0x8000 (32 KiB) between the kernel and com.apple.kec.Libm: shrink the
+          # video stack's diagnostic rings so the whole stack fits (the code indexes by the same constants).
+          python3 - <<'PY'
+          from pathlib import Path
+          def sub(path, old, new, label):
+              p = Path(path)
+              t = p.read_text()
+              if t.count(old) != 1:
+                  raise SystemExit(f'{label}: anchor count {t.count(old)}')
+              p.write_text(t.replace(old, new, 1))
+          iris = 'UniXNU-fuxi/drivers/QcomIris/kernel'
+          sub(iris + '/IrisMedia.cpp', 'MaxCaptures = 32, RingSize = 64;', 'MaxCaptures = 32, RingSize = 16;', 'IrisMedia RingSize')
+          sub(iris + '/VtHost.cpp', 'char vt_host_trace[64][112];', 'char vt_host_trace[16][112];', 'VtHost trace array')
+          sub(iris + '/VtHost.cpp', 'vt_host_trace[n % 64]', 'vt_host_trace[n % 16]', 'VtHost trace index')
+          sub(iris + '/VtParavirt.cpp', 'LogEntries = 32', 'LogEntries = 8', 'VtParavirt log entries')
+          sub('UniXNU-fuxi/package/VideoProbe.cpp', 'char native_video_fw_text[4][100];', 'char native_video_fw_text[2][100];', 'fw_text array')
+          sub('UniXNU-fuxi/package/VideoProbe.cpp', 'native_video_fw_text[n & 3]', 'native_video_fw_text[n & 1]', 'fw_text index')
+          sub('UniXNU-fuxi/package/VideoProbe.cpp', 'char native_video_fw_error[6][200];', 'char native_video_fw_error[4][200];', 'fw_error array')
+          sub('UniXNU-fuxi/package/VideoProbe.cpp', 'e < 2 ? e : 2 + (e & 3)', 'e < 2 ? e : 2 + (e & 1)', 'fw_error index')
+          print('video __DATA trimmed for the prelink budget')
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/scripts/build-fuxi-touch-hid-27.py')
+          text = path.read_text()
+          block = (
+              "    # Video (round 70): sheng's QcomIris (the SM8550 iris VPU, the same block on fuxi), its decoder device and\n"
+              "    # VideoToolbox's paravirtualized codec host; the signed vpu30_4v.mbn is installed by the owner below\n"
+              "    # /private/var/ngpu/firmware, the 0x9bb00000 7 MiB carveout.\n"
+              "    iris = DEVICE / 'drivers/QcomIris'\n"
+              "    video_objects = [Path(line.split(' ', 1)[1]) for line in subprocess.check_output(\n"
+              "        [sys.executable, str(DEVICE / 'scripts/build-qcom-iris.py'), str(iris), str(OUT / 'qcom-iris'), '--tree', str(ROOT)],\n"
+              "        timeout=3600, text=True).splitlines() if line.startswith('OBJ ')]\n"
+              "    plat = ROOT / 'kits/Sm8550Platform'\n"
+              "    for stem in ('Sm8550VideoCc', 'Sm8550AppsSmmu'):\n"
+              "        compile_from_record(c_rec, plat / (stem + '.c'), OUT / (stem + '.o'),\n"
+              "                            extra=['-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os'], is_cpp=False)\n"
+              "        video_objects.append(OUT / (stem + '.o'))\n"
+              "    iris_inc = ['-I', pkg, '-I', iris / 'include', '-I', iris / 'kernel', '-I', iris / 'shim',\n"
+              "                '-I', iris / 'deps/linux/drivers/media/platform/qcom/iris',\n"
+              "                '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os']\n"
+              "    for src in (pkg / 'VideoProbe.cpp', pkg / 'VideoToolboxProbe.cpp', iris / 'kernel/IrisMedia.cpp',\n"
+              "                iris / 'kernel/VtHost.cpp', iris / 'kernel/VtParavirt.cpp'):\n"
+              "        compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc, is_cpp=True)\n"
+              "    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',\n"
+              "         '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp', OUT / 'VtParavirt.o', OUT / 'VtParavirt.late.o'])\n"
+              "    video_objects += [OUT / 'VideoProbe.o', OUT / 'VideoToolboxProbe.o', OUT / 'IrisMedia.o', OUT / 'VtHost.o', OUT / 'VtParavirt.late.o']\n"
+              "\n"
+          )
+          if "drivers/QcomIris" in text:
+              print('video objects already wired')
+          else:
+              anchor = "        adsp_battery_objects.append(dst)\n\n    # Bluetooth ("
+              if text.count(anchor) != 1:
+                  raise SystemExit('build-fuxi-touch-hid-27.py: ADSP/Bluetooth anchor not unique')
+              text = text.replace(anchor, "        adsp_battery_objects.append(dst)\n\n" + block + "    # Bluetooth (", 1)
+              objects = "        *adsp_battery_objects,\n"
+              if text.count(objects) != 1:
+                  raise SystemExit('build-fuxi-touch-hid-27.py: object list anchor not unique')
+              text = text.replace(objects, objects + "        *video_objects,\n", 1)
+              path.write_text(text)
+          print('video objects:', path.read_text().count('video_objects'))
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/package/LegacyDisplayProbe.cpp')
+          text = path.read_text()
+          decl = 'extern "C" void native_touch_probe(void);\n'
+          if 'sheng_video_probe' not in text:
+              if text.count(decl) != 1:
+                  raise SystemExit('LegacyDisplayProbe.cpp: native_touch_probe declaration not unique')
+              text = text.replace(decl, decl + 'extern "C" void sheng_video_probe(void) __attribute__((weak_import));   // VideoProbe.cpp (QcomIris VPU), sheng-video=0 leaves it off\n', 1)
+          wait = (
+              '                        sheng_gpu_power_probe();\n'
+              '                        for (unsigned tick = 0; tick < 32 && !native_gpu_probe_done && native_gpu_metal_stage < 5; ++tick) {\n'
+              '                            IOSleep(250);\n'
+              '                        }\n'
+          )
+          call = (
+              '                        // round 70: the iris VPU and VideoToolbox\'s paravirtualized decoder host (sheng\'s QcomIris, same SM8550 VPU)\n'
+              '                        if (sheng_video_probe) sheng_video_probe();\n'
+          )
+          if 'sheng_video_probe) sheng_video_probe' not in text:
+              if text.count(wait) != 1:
+                  raise SystemExit('LegacyDisplayProbe.cpp: GPU wait anchor not unique')
+              text = text.replace(wait, wait + call, 1)
+          path.write_text(text)
+          print('sheng_video_probe calls:', path.read_text().count('sheng_video_probe()'))
+          PY
+          ls UniXNU-fuxi/drivers/QcomIris/kernel/VtParavirt.cpp
+      - name: audio and video fix
+        # round 61/67: VirtualAudio speaker-route text fixups; round 72: VideoToolbox's
+        # paravirtualized codec user client past the sandbox kobject filter.
+        run: |
+          set -euo pipefail
+          install -m 0644 ci/.github/patches/fuxi-vt-kobj-grant.patch \
+            UniXNU-fuxi/patches/xnu/fuxi-vt-kobj-grant.patch
+          series=UniXNU-fuxi/patches/xnu/series
+          grep -qx 'fuxi-vt-kobj-grant.patch' "$series" || \
+            printf '%s\n' 'fuxi-vt-kobj-grant.patch' >> "$series"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/board.toml')
+          text = path.read_text()
+          block = (
+              '  # fuxi round 61: VirtualAudio (24A446) fails the built-in speaker route with "HAL Speaker Protection is missing";\n'
+              '  # remove the three routing handlers\' branch to that failure (Playback 0x1460b4, PlaybackAndRecord 0x10e6e4, Broadcast 0x35ae74).\n'
+              '  "VirtualAudio,1460b4,73170036,1f2003d5",\n'
+              '  "VirtualAudio,10e6e4,000600b7,30000014",\n'
+              '  "VirtualAudio,35ae74,c0010036,1f2003d5",\n'
+              '  # round 67: the speaker-protection audit terminates audiomxd when a VAD is routed to the speaker; drop its branch (0x173350).\n'
+              '  "VirtualAudio,173350,801d0035,1f2003d5",\n'
+              '  # acoustic-id 8023: VirtualAudio caches "spatial/cinematic recording capable" = helper() && (acoustic-id >> 4) > 500;\n'
+              '  # 8023 >> 4 = 501 would build the spatial-recording subport and throw, so force that cached load (0x31c354) to 0.\n'
+              '  "VirtualAudio,31c354,60425639,00008052",\n'
+          )
+          if 'VirtualAudio,1460b4' in text:
+              print('VirtualAudio fixups already present')
+          else:
+              anchor = 'text_fixups = [\n'
+              if anchor not in text:
+                  raise SystemExit('board.toml: text_fixups anchor missing')
+              path.write_text(text.replace(anchor, anchor + block, 1))
+          print('VirtualAudio fixups:', path.read_text().count('VirtualAudio,'))
+          import re
+          profile = Path('UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml')
+          ptext = profile.read_text()
+          if '\n[adt.product.audio.u32]' in ptext:
+              print('acoustic-id already present')
+          else:
+              ptext, removed = re.subn(r'(?m)^# Do NOT set \[adt\.product\.audio\.u32\].*(?:\n#.*)*\n?', '', ptext)
+              print('stale acoustic-id comment removed:', removed)
+              ptext += (
+                  '\n# fuxi audio: /product/audio acoustic-id is MobileGestalt AcousticID. VirtualAudio reads its tuning\n'
+                  '# directory from it (/System/Library/Audio/Tunings/AID8023, the only one on 24A446) and builds the\n'
+                  '# speaker VAD graph with it. board.toml removes the 0x31c354 cinematic-recording branch it would trip.\n'
+                  '[adt.product.audio.u32]\n'
+                  '"acoustic-id" = 8023\n'
+              )
+              profile.write_text(ptext)
+          print('acoustic-id:', '8023' in profile.read_text())
+          PY
+          tail -3 "$series"
+      - name: exception dump for audio servers
+        # v42: audiomxd dies with sig 5 (SIGTRAP) and airplayd with sig 11 on every audio
+        # attempt, yet exception_triage prints nothing for them. Its dump is gated on the
+        # comma-separated names in sheng_exc_names; extend that default list here so the
+        # registers and user backtrace land in the serial log. Costs zero kernel cmdline
+        # bytes: the joined kernel_args already use 984 of the 1000 B the usb step allows.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          OLD = 'char sheng_exc_names[96] = "backboardd,SpringBoard,chronod,liveactivitiesd";'
+          NEW = 'char sheng_exc_names[96] = "backboardd,SpringBoard,audiomxd,airplayd,AudioConverterService";'
+          value = NEW.split('"')[1]
+          cap = 96
+          if len(value.encode()) + 1 > cap:
+              raise SystemExit('exc-name list %d B + NUL does not fit the %d B buffer' % (len(value.encode()), cap))
+          hits = 0
+          for path in sorted(Path('UniXNU-fuxi/patches').glob('xnu*/fuxi-ios27-bringup.patch')):
+              text = path.read_text()
+              hits += 1
+              if NEW in text:
+                  print('already extended:', path)
+                  continue
+              if OLD not in text:
+                  raise SystemExit('%s: sheng_exc_names default not found' % (path,))
+              path.write_text(text.replace(OLD, NEW, 1))
+              print('extended', path)
+          if hits == 0:
+              raise SystemExit('no fuxi-ios27-bringup.patch found')
+          print('exc-name list %d B of %d' % (len(value.encode()), cap))
+          PY
+          grep -n 'sheng_exc_names\[96\]' UniXNU-fuxi/patches/xnu/fuxi-ios27-bringup.patch
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
@@ -71,6 +321,102 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
+      - name: text-fixup engine diagnostics
+        # The six VirtualAudio fixup sites match the 24A446 IPSW bytes byte-for-byte,
+        # yet boot reports fixup=10/7. Print, for the VirtualAudio entries only, which
+        # vnode actually owns the page and what bytes were found, so the skip is visible.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          NEW = [
+              '\t\tif (vp == NULLVP || vp->v_name == NULL || strcmp(vp->v_name, f->name) != 0) {',
+              '\t\t\tif (f->offset >= page_offset && f->offset + f->length <= page_offset + PAGE_SIZE &&',
+              '\t\t\t    strcmp(f->name, "VirtualAudio") == 0 && vp != NULLVP && vp->v_name != NULL &&',
+              '\t\t\t    strncmp(vp->v_name, "Virtual", 7) == 0) {',
+              '\t\t\t\tprintf("TEXTFIX name %s+0x%llx vnode=%s page=0x%llx\\n", f->name, (unsigned long long)f->offset,',
+              '\t\t\t\t    vp->v_name, (unsigned long long)page_offset);',
+              '\t\t\t}',
+              '\t\t\tcontinue;',
+              '\t\t}',
+              '\t\tuint8_t *at = (uint8_t *)kva + (f->offset - page_offset);',
+              '\t\tif (memcmp(at, f->original, f->length) != 0) {',
+              '\t\t\tif (strcmp(f->name, "VirtualAudio") == 0) {',
+              '\t\t\t\tprintf("TEXTFIX miss %s+0x%llx found=", f->name, (unsigned long long)f->offset);',
+              '\t\t\t\tfor (uint32_t b = 0; b < f->length; b++) { printf("%02x", (unsigned)at[b]); }',
+              '\t\t\t\tprintf(" want=");',
+              '\t\t\t\tfor (uint32_t b = 0; b < f->length; b++) { printf("%02x", (unsigned)f->original[b]); }',
+              '\t\t\t\tprintf(" vnode=%s\\n", vp->v_name);',
+              '\t\t\t}',
+              '\t\t\tcontinue;',
+              '\t\t}',
+          ]
+
+          def counts(body):
+              old = new = 0
+              for line in body:
+                  if line.startswith('diff --git') or line.startswith('@@'):
+                      break
+                  if line.startswith('---') or line.startswith('+++'):
+                      continue
+                  if line == '\n':
+                      old += 1
+                      new += 1
+                  elif line.startswith('-'):
+                      old += 1
+                  elif line.startswith('+'):
+                      new += 1
+                  elif line.startswith(' '):
+                      old += 1
+                      new += 1
+              return old, new
+
+          patched = []
+          for path in (Path('UniXNU/patches/xnu/native-text-fixup.patch'),
+                       Path('UniXNU/patches/xnu-12377/native-text-fixup.patch')):
+              if not path.is_file():
+                  continue
+              text = path.read_text()
+              if 'TEXTFIX' in text:
+                  print('already patched:', path)
+                  patched.append(str(path))
+                  continue
+              lines = text.splitlines(keepends=True)
+              start = next(i for i, l in enumerate(lines)
+                           if l.startswith('+') and 'if (vp == NULLVP || vp->v_name == NULL' in l)
+              mid = next(i for i, l in enumerate(lines)
+                         if l.startswith('+') and 'uint8_t *at = (uint8_t *)kva' in l)
+              if mid != start + 3:
+                  raise SystemExit(f'unexpected layout in {path}: start={start} mid={mid}')
+              hunk = next(j for j in range(start, -1, -1) if lines[j].startswith('@@'))
+              end = hunk + 1
+              while end < len(lines) and not lines[end].startswith('@@') and not lines[end].startswith('diff --git'):
+                  end += 1
+              old_header = lines[hunk]
+              m = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$', old_header.rstrip('\n'))
+              if not m:
+                  raise SystemExit(f'bad hunk header: {old_header!r}')
+              body = lines[hunk + 1:end]
+              old_count, new_count = counts(body)
+              if (int(m.group(2) or 1), int(m.group(4) or 1)) != (old_count, new_count):
+                  raise SystemExit(f'hunk counts disagree: header={m.groups()[:4]} counted={(old_count, new_count)}')
+              tail = m.group(5)
+              lines[start:mid + 4] = ['+' + l + '\n' for l in NEW]
+              end = hunk + 1
+              while end < len(lines) and not lines[end].startswith('@@') and not lines[end].startswith('diff --git'):
+                  end += 1
+              body = lines[hunk + 1:end]
+              old_count, new_count = counts(body)
+              lines[hunk] = f'@@ -{m.group(1)},{old_count} +{m.group(3)},{new_count} @@{tail}\n'
+              path.write_text(''.join(lines))
+              print('patched', path, 'old', old_count, 'new', new_count)
+              patched.append(str(path))
+          if not patched:
+              raise SystemExit('no native-text-fixup.patch found')
+          PY
+          grep -c TEXTFIX UniXNU/patches/xnu/native-text-fixup.patch
       - name: fuxi 8+256 dram window
         working-directory: uefi-fuxi
         run: |
@@ -313,6 +659,30 @@ jobs:
             --gpu-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --data-ramdisk "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr"
           cp "$RUNNER_TEMP/gpuaddon.json" "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/gpuaddon.json"
+      - name: native kernel data budget
+        # The prelinked __DATA mapping is full: native __DATA must end at or below com.apple.kec.Libm's __DATA
+        # (0xfffffff00b8a4000 on 24A446), i.e. it has 0x8000 of room. Print the sizes so a prelink overlap is
+        # diagnosable from the run alone.
+        if: always()
+        run: |
+          set -euo pipefail
+          f=$(find UniXNU/out -path '*ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf' | head -1)
+          if [ -z "$f" ]; then echo 'no native kernel image built'; exit 0; fi
+          python3 - "$f" <<'PY'
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read()
+          ncmds = struct.unpack_from('<I', d, 16)[0]
+          off = 32
+          for _ in range(ncmds):
+              cmd, size = struct.unpack_from('<II', d, off)
+              if cmd == 0x19:
+                  name = d[off+8:off+24].rstrip(b'\0').decode()
+                  va, vs = struct.unpack_from('<QQ', d, off+24)
+                  if name in ('__TEXT_EXEC', '__DATA_CONST', '__DATA'):
+                      print('%-12s va %#x size %#x end %#x' % (name, va, vs, va+vs))
+              off += size
+          print('native __DATA must end at or below 0xfffffff00b8a4000 (Libm __DATA)')
+          PY
       - name: root image
         if: ${{ inputs.root_image || inputs.root_image_only }}
         working-directory: UniXNU-fuxi
