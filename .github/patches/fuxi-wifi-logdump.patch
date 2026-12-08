@@ -1,0 +1,38 @@
+--- a/scripts/build-wifi-userspace.py
++++ b/scripts/build-wifi-userspace.py
+@@ -138,6 +138,35 @@
+     }
+     (out / 'daemons/org.unixnu.wifi.supplicant.plist').write_bytes(plistlib.dumps(job))
+ 
++    logdump_source = DEVICE / 'package/fuxi-logdump.m'
++    if not macos and logdump_source.is_file():
++        logdump = out / 'bin/fuxi-logdump'
++        sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
++        subprocess.run([
++            'xcrun', '--sdk', 'iphoneos', 'clang',
++            '-target', 'arm64e-apple-ios17.0', '-fobjc-arc', '-fblocks', '-O2',
++            '-isysroot', sdk, '-framework', 'Foundation',
++            '-o', str(logdump), str(logdump_source),
++        ], check=True)
++        logdump.chmod(0o755)
++        subprocess.run([
++            'codesign', '--force', '--sign', '-', '--pagesize', '4096',
++            '--identifier', 'org.unixnu.logdump',
++            '--entitlements', str(entitlements), str(logdump),
++        ], check=True)
++        subprocess.run(['codesign', '--verify', '--strict', str(logdump)], check=True)
++        logdump_job = {
++            'Label': 'org.unixnu.logdump',
++            'ProgramArguments': ['/usr/libexec/fuxi-logdump'],
++            'RunAtLoad': True,
++            'KeepAlive': True,
++            'ThrottleInterval': 3,
++            'UserName': 'root',
++            'Umask': 0o77,
++            'ProcessType': 'Interactive',
++        }
++        (out / 'daemons/org.unixnu.logdump.plist').write_bytes(plistlib.dumps(logdump_job))
++
+     files = [
+         path for name in ('bin', 'etc/wifi', 'daemons', 'firmware')
+         for path in sorted((out / name).rglob('*')) if path.is_file()
