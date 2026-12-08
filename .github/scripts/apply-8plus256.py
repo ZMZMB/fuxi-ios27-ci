@@ -153,7 +153,11 @@ def main():
                 problems.append('board.toml: kernel_args anchor "cpufreq-boost=1" not found')
             else:
                 board = board.replace(anchor, anchor + '  "cpufreq-boost-max-c=65",\n', 1)
-                changes.append("kernel_args: + cpufreq-boost-max-c=65")
+                if len((kernel_cmdline(board) or '').encode()) > 1000:
+                    board = board.replace('  "cpufreq-boost-max-c=65",\n', '', 1)
+                    changes.append("kernel_args: cpufreq-boost-max-c skipped (cmdline over 1000 B)")
+                else:
+                    changes.append("kernel_args: + cpufreq-boost-max-c=65")
 
         cmdline = kernel_cmdline(board)
         if cmdline is not None:
