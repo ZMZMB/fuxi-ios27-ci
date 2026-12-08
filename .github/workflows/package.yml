@@ -80,6 +80,34 @@ jobs:
           install -m 0644 ci/.github/patches/fuxi-logdump.m UniXNU-fuxi/package/fuxi-logdump.m
           patch -p1 -d UniXNU-fuxi < ci/.github/patches/fuxi-wifi-logdump.patch
           grep -n 'fuxi-logdump' UniXNU-fuxi/scripts/build-wifi-userspace.py
+      - name: usb debug console
+        # v35 enabled qcom-usb-debug in its boot args; the pinned board.toml leaves it out,
+        # and without it there is no COM port to carry the FXLOG console lines.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/board.toml')
+          text = path.read_text()
+          if 'qcom-usb-debug=1' not in text:
+              anchor = '  "usb=1",\n'
+              if anchor not in text:
+                  raise SystemExit('board.toml: usb=1 anchor missing')
+              text = text.replace(anchor, anchor + '  "qcom-usb-debug=1",\n  "qcom-usb-ctl=1",\n', 1)
+              path.write_text(text)
+          match = re.search(r'(?ms)^kernel_args\s*=\s*\[(.*?)^\]', text)
+          if not match:
+              raise SystemExit('board.toml: kernel_args missing')
+          argv = [v.strip().strip('"') for v in re.findall(r'"(?:[^"\\]|\\.)*"', match.group(1))]
+          line = ' '.join(argv)
+          print('kernel cmdline', len(line.encode()), 'B')
+          if 'qcom-usb-debug=1' not in line:
+              raise SystemExit('qcom-usb-debug=1 not in kernel_args')
+          if len(line.encode()) > 1000:
+              raise SystemExit('kernel cmdline over 1000 B')
+          PY
+          grep -n 'qcom-usb-debug' UniXNU-fuxi/board.toml
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
