@@ -268,6 +268,102 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
+      - name: text-fixup engine diagnostics
+        # The six VirtualAudio fixup sites match the 24A446 IPSW bytes byte-for-byte,
+        # yet boot reports fixup=10/7. Print, for the VirtualAudio entries only, which
+        # vnode actually owns the page and what bytes were found, so the skip is visible.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          NEW = [
+              '\t\tif (vp == NULLVP || vp->v_name == NULL || strcmp(vp->v_name, f->name) != 0) {',
+              '\t\t\tif (f->offset >= page_offset && f->offset + f->length <= page_offset + PAGE_SIZE &&',
+              '\t\t\t    strcmp(f->name, "VirtualAudio") == 0 && vp != NULLVP && vp->v_name != NULL &&',
+              '\t\t\t    (strncmp(vp->v_name, "Virtual", 7) == 0 || strncmp(vp->v_name, "dyld_shared_cache", 17) == 0)) {',
+              '\t\t\t\tprintf("TEXTFIX name %s+0x%llx vnode=%s page=0x%llx\\n", f->name, (unsigned long long)f->offset,',
+              '\t\t\t\t    vp->v_name, (unsigned long long)page_offset);',
+              '\t\t\t}',
+              '\t\t\tcontinue;',
+              '\t\t}',
+              '\t\tuint8_t *at = (uint8_t *)kva + (f->offset - page_offset);',
+              '\t\tif (memcmp(at, f->original, f->length) != 0) {',
+              '\t\t\tif (strcmp(f->name, "VirtualAudio") == 0) {',
+              '\t\t\t\tprintf("TEXTFIX miss %s+0x%llx found=", f->name, (unsigned long long)f->offset);',
+              '\t\t\t\tfor (uint32_t b = 0; b < f->length; b++) { printf("%02x", (unsigned)at[b]); }',
+              '\t\t\t\tprintf(" want=");',
+              '\t\t\t\tfor (uint32_t b = 0; b < f->length; b++) { printf("%02x", (unsigned)f->original[b]); }',
+              '\t\t\t\tprintf(" vnode=%s\\n", vp->v_name);',
+              '\t\t\t}',
+              '\t\t\tcontinue;',
+              '\t\t}',
+          ]
+
+          def counts(body):
+              old = new = 0
+              for line in body:
+                  if line.startswith('diff --git') or line.startswith('@@'):
+                      break
+                  if line.startswith('---') or line.startswith('+++'):
+                      continue
+                  if line == '\n':
+                      old += 1
+                      new += 1
+                  elif line.startswith('-'):
+                      old += 1
+                  elif line.startswith('+'):
+                      new += 1
+                  elif line.startswith(' '):
+                      old += 1
+                      new += 1
+              return old, new
+
+          patched = []
+          for path in (Path('UniXNU/patches/xnu/native-text-fixup.patch'),
+                       Path('UniXNU/patches/xnu-12377/native-text-fixup.patch')):
+              if not path.is_file():
+                  continue
+              text = path.read_text()
+              if 'TEXTFIX' in text:
+                  print('already patched:', path)
+                  patched.append(str(path))
+                  continue
+              lines = text.splitlines(keepends=True)
+              start = next(i for i, l in enumerate(lines)
+                           if l.startswith('+') and 'if (vp == NULLVP || vp->v_name == NULL' in l)
+              mid = next(i for i, l in enumerate(lines)
+                         if l.startswith('+') and 'uint8_t *at = (uint8_t *)kva' in l)
+              if mid != start + 3:
+                  raise SystemExit(f'unexpected layout in {path}: start={start} mid={mid}')
+              hunk = next(j for j in range(start, -1, -1) if lines[j].startswith('@@'))
+              end = hunk + 1
+              while end < len(lines) and not lines[end].startswith('@@') and not lines[end].startswith('diff --git'):
+                  end += 1
+              old_header = lines[hunk]
+              m = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$', old_header.rstrip('\n'))
+              if not m:
+                  raise SystemExit(f'bad hunk header: {old_header!r}')
+              body = lines[hunk + 1:end]
+              old_count, new_count = counts(body)
+              if (int(m.group(2) or 1), int(m.group(4) or 1)) != (old_count, new_count):
+                  raise SystemExit(f'hunk counts disagree: header={m.groups()[:4]} counted={(old_count, new_count)}')
+              tail = m.group(5)
+              lines[start:mid + 4] = ['+' + l + '\n' for l in NEW]
+              end = hunk + 1
+              while end < len(lines) and not lines[end].startswith('@@') and not lines[end].startswith('diff --git'):
+                  end += 1
+              body = lines[hunk + 1:end]
+              old_count, new_count = counts(body)
+              lines[hunk] = f'@@ -{m.group(1)},{old_count} +{m.group(3)},{new_count} @@{tail}\n'
+              path.write_text(''.join(lines))
+              print('patched', path, 'old', old_count, 'new', new_count)
+              patched.append(str(path))
+          if not patched:
+              raise SystemExit('no native-text-fixup.patch found')
+          PY
+          grep -c TEXTFIX UniXNU/patches/xnu/native-text-fixup.patch
       - name: fuxi 8+256 dram window
         working-directory: uefi-fuxi
         run: |
