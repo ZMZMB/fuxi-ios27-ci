@@ -110,6 +110,39 @@ jobs:
               raise SystemExit('kernel cmdline over 1000 B')
           PY
           grep -n 'qcom-usb-debug' UniXNU-fuxi/board.toml
+      - name: audio and video fix
+        # round 61/67: VirtualAudio speaker-route text fixups; round 72: VideoToolbox's
+        # paravirtualized codec user client past the sandbox kobject filter.
+        run: |
+          set -euo pipefail
+          install -m 0644 ci/.github/patches/fuxi-vt-kobj-grant.patch \
+            UniXNU-fuxi/patches/xnu/fuxi-vt-kobj-grant.patch
+          series=UniXNU-fuxi/patches/xnu/series
+          grep -qx 'fuxi-vt-kobj-grant.patch' "$series" || \
+            printf '%s\n' 'fuxi-vt-kobj-grant.patch' >> "$series"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/board.toml')
+          text = path.read_text()
+          block = (
+              '  # fuxi round 61: VirtualAudio (24A446) fails the built-in speaker route with "HAL Speaker Protection is missing";\n'
+              '  # remove the three routing handlers\' branch to that failure (Playback 0x1460b4, PlaybackAndRecord 0x10e6e4, Broadcast 0x35ae74).\n'
+              '  "VirtualAudio,1460b4,73170036,1f2003d5",\n'
+              '  "VirtualAudio,10e6e4,000600b7,30000014",\n'
+              '  "VirtualAudio,35ae74,c0010036,1f2003d5",\n'
+              '  # round 67: the speaker-protection audit terminates audiomxd when a VAD is routed to the speaker; drop its branch (0x173350).\n'
+              '  "VirtualAudio,173350,801d0035,1f2003d5",\n'
+          )
+          if 'VirtualAudio,1460b4' in text:
+              print('VirtualAudio fixups already present')
+          else:
+              anchor = 'text_fixups = [\n'
+              if anchor not in text:
+                  raise SystemExit('board.toml: text_fixups anchor missing')
+              path.write_text(text.replace(anchor, anchor + block, 1))
+          print('VirtualAudio fixups:', path.read_text().count('VirtualAudio,'))
+          PY
+          tail -3 "$series"
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
