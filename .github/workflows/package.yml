@@ -71,6 +71,15 @@ jobs:
           grep -qx 'fuxi-vmm-present-proc-filter.patch' "$series" || \
             printf '%s\n' 'fuxi-vmm-present-proc-filter.patch' >> "$series"
           tail -5 "$series"
+      - name: logdump daemon
+        # fuxi-logdump streams the unified log (akd/adid/fairplayd/...) to /dev/console as
+        # FXLOG lines and prints kern.hv_vmm_present, so the Apple ID failure has userspace
+        # evidence on the serial capture.
+        run: |
+          set -euo pipefail
+          install -m 0644 ci/.github/patches/fuxi-logdump.m UniXNU-fuxi/package/fuxi-logdump.m
+          patch -p1 -d UniXNU-fuxi < ci/.github/patches/fuxi-wifi-logdump.patch
+          grep -n 'fuxi-logdump' UniXNU-fuxi/scripts/build-wifi-userspace.py
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
