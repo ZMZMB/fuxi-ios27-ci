@@ -1,0 +1,137 @@
+name: va-bytes
+
+# One-off diagnostic: pull the V57AP 24A446 VirtualAudio binary out of the OS
+# image and print the exact instruction words at the speaker-protection fixup
+# sites, so the board.toml text_fixups can be corrected instead of guessed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  va-bytes:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: fuxi pinned tree
+        run: |
+          set -euo pipefail
+          mkdir -p UniXNU-fuxi
+          curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/4Djv95JJlM"
+          tar xzf /tmp/fuxi-tree.tgz -C UniXNU-fuxi --strip-components=1
+          ls UniXNU-fuxi/os-profiles
+      - uses: actions/checkout@v4
+        with:
+          repository: Mrioosts/UniXNU
+          path: UniXNU
+      - name: tools
+        run: brew install blacktop/tap/ipsw
+      - name: dump VirtualAudio fixup sites
+        run: |
+          python3 - <<'PY' | tee /tmp/va-bytes.txt
+          import hashlib, plistlib, re, struct, subprocess, sys, tempfile
+          from pathlib import Path
+
+          root = Path('UniXNU-fuxi').resolve()
+          unixnu = Path('UniXNU').resolve()
+          sys.path.insert(0, str(unixnu / 'scripts'))
+          from unixnu.cli import parser as cli_parser
+          from unixnu.config import Context
+          from unixnu.ipsw import Ipsw
+
+          cli = cli_parser().parse_args(['build', 'kernel', '--os', 'ios-27.0.1-24A446-v57ap', '-D', str(root)])
+          ctx = Context(cli)
+          src = Ipsw(ctx)
+
+          def attach_dmg(dmg_path, mp):
+              mp.mkdir(parents=True, exist_ok=True)
+              att = plistlib.loads(subprocess.check_output([
+                  'hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck',
+                  '-mountpoint', str(mp), '-plist', str(dmg_path),
+              ]))
+              return next((e['dev-entry'] for e in att['system-entities']
+                           if re.fullmatch(r'/dev/disk\d+', e.get('dev-entry', ''))),
+                          att['system-entities'][0]['dev-entry'])
+
+          def parse_macho(raw):
+              magic, _, _, _, ncmds, _, _, _ = struct.unpack_from('<IIIIIIII', raw, 0)
+              assert magic == 0xfeedfacf, hex(magic)
+              segs = []
+              uuid = None
+              off = 32
+              for _ in range(ncmds):
+                  cmd, cmdsize = struct.unpack_from('<II', raw, off)
+                  if cmd == 0x19:
+                      segname = raw[off+8:off+24].split(b'\0', 1)[0].decode('ascii', 'replace')
+                      vmaddr, vmsize, fileoff, filesize = struct.unpack_from('<QQQQ', raw, off + 24)
+                      segs.append((segname, vmaddr, vmsize, fileoff, filesize))
+                  elif cmd == 0x1b:
+                      raw_uuid = raw[off+8:off+24]
+                      uuid = '-'.join([raw_uuid[:4].hex(), raw_uuid[4:6].hex(), raw_uuid[6:8].hex(),
+                                       raw_uuid[8:10].hex(), raw_uuid[10:].hex()]).upper()
+                  off += cmdsize
+              return segs, uuid
+
+          def foff_to_va(segs, foff):
+              for _, vmaddr, _, fileoff, filesize in segs:
+                  if fileoff <= foff < fileoff + filesize:
+                      return vmaddr + (foff - fileoff)
+              return None
+
+          def disasm(binary, start_va, stop_va):
+              p = subprocess.run([
+                  'xcrun', 'objdump', '--disassemble',
+                  f'--start-address={start_va:#x}', f'--stop-address={stop_va:#x}',
+                  str(binary),
+              ], text=True, capture_output=True)
+              print((p.stdout or p.stderr).rstrip(), flush=True)
+
+          targets = [
+              (0x1460b4, 'Playback  tbz w19 -> nop      expected 73170036 -> 1f2003d5'),
+              (0x10e6e4, 'PlaybackAndRecord tbnz -> b  expected 000600b7 -> 30000014'),
+              (0x35ae74, 'Broadcast tbz w0 -> nop      expected c0010036 -> 1f2003d5'),
+              (0x173350, 'speaker-protection audit     expected 801d0035 -> 1f2003d5'),
+              (0x1464e0, 'HAL read-only volume throw   expected 81870054 -> 1f2003d5'),
+              (0x31c354, 'spatial-recording capable    expected 60425639 -> 00008052'),
+          ]
+
+          with tempfile.TemporaryDirectory(prefix='fuxi-va-') as td:
+              td = Path(td)
+              os_dmg = src.disk_image('OS')
+              aea = os_dmg.with_suffix(os_dmg.suffix + '.aea')
+              if aea.is_file() and aea.with_suffix(aea.suffix + '.json').is_file():
+                  aea.unlink()
+              os_mp = td / 'os'
+              os_dev = attach_dmg(os_dmg, os_mp)
+              try:
+                  va_bin = os_mp / 'Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio'
+                  raw = va_bin.read_bytes()
+                  segs, uuid = parse_macho(raw)
+                  print('path', va_bin)
+                  print('size', len(raw))
+                  print('sha256', hashlib.sha256(raw).hexdigest())
+                  print('uuid', uuid)
+                  print('segments:')
+                  for s in segs:
+                      print('  %-16s vmaddr=%#x vmsize=%#x fileoff=%#x filesize=%#x' % s)
+                  for off, label in targets:
+                      w = struct.unpack_from('<I', raw, off)[0]
+                      va = foff_to_va(segs, off)
+                      print(f'\n=== file 0x{off:x} = {w:08x}  ({label})  va={va if va is None else hex(va)} ===')
+                      print('words:', ' '.join(f'{struct.unpack_from("<I", raw, o)[0]:08x}'
+                                                for o in range(off - 0x10, off + 0x18, 4)))
+                      if va is not None:
+                          disasm(va_bin, va - 0x40, va + 0x40)
+              finally:
+                  subprocess.run(['hdiutil', 'detach', os_dev], capture_output=True)
+                  if os_dmg.is_file():
+                      os_dmg.unlink()
+          PY
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: va-bytes
+          path: /tmp/va-bytes.txt
