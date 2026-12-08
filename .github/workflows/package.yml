@@ -91,10 +91,12 @@ jobs:
           path = Path('UniXNU-fuxi/board.toml')
           text = path.read_text()
           if 'qcom-usb-debug=1' not in text:
+              # The 8plus256 thermal cap costs the 22 B this needs; the driver default (75 C) stays.
+              text = text.replace('  "cpufreq-boost-max-c=65",\n', '', 1)
               anchor = '  "usb=1",\n'
               if anchor not in text:
                   raise SystemExit('board.toml: usb=1 anchor missing')
-              text = text.replace(anchor, anchor + '  "qcom-usb-debug=1",\n  "qcom-usb-ctl=1",\n', 1)
+              text = text.replace(anchor, anchor + '  "qcom-usb-debug=1",\n', 1)
               path.write_text(text)
           match = re.search(r'(?ms)^kernel_args\s*=\s*\[(.*?)^\]', text)
           if not match:
