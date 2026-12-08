@@ -52,6 +52,13 @@ jobs:
             git -C UniXNU-fuxi remote add origin https://github.com/Mrioosts/UniXNU-fuxi.git
             git -C UniXNU-fuxi fetch -q --depth 1 origin "$ref"
             git -C UniXNU-fuxi checkout -q FETCH_HEAD
+          elif [ -f ci/.github/tree/UniXNU-fuxi-audio.zip ]; then
+            echo "tree: vendored audio/video overlay (UniXNU-fuxi-audio.zip)"
+            rm -rf /tmp/fuxi-tree
+            mkdir -p /tmp/fuxi-tree UniXNU-fuxi
+            unzip -q ci/.github/tree/UniXNU-fuxi-audio.zip -d /tmp/fuxi-tree
+            rsync -a /tmp/fuxi-tree/UniXNU-fuxi/ UniXNU-fuxi/
+            find UniXNU-fuxi -name .DS_Store -delete
           else
             echo "tree: pinned overlay (aka.doubaocdn.com/s/4Djv95JJlM)"
             mkdir -p UniXNU-fuxi
@@ -60,56 +67,6 @@ jobs:
           fi
           python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
           grep -n 'owned_memory_size\|first_lba\|last_lba\|size_mib' UniXNU-fuxi/board.toml
-      - name: login vmm-present proc filter
-        # Apple ID / FairPlay daemons must see a physical device. AMFI keeps reading
-        # /defaults/vmm-present directly, so this only scopes kern.hv_vmm_present.
-        run: |
-          set -euo pipefail
-          install -m 0644 ci/.github/patches/fuxi-vmm-present-proc-filter.patch \
-            UniXNU-fuxi/patches/xnu/fuxi-vmm-present-proc-filter.patch
-          series=UniXNU-fuxi/patches/xnu/series
-          grep -qx 'fuxi-vmm-present-proc-filter.patch' "$series" || \
-            printf '%s\n' 'fuxi-vmm-present-proc-filter.patch' >> "$series"
-          tail -5 "$series"
-      - name: logdump daemon
-        # fuxi-logdump streams the unified log (akd/adid/fairplayd/...) to /dev/console as
-        # FXLOG lines and prints kern.hv_vmm_present, so the Apple ID failure has userspace
-        # evidence on the serial capture.
-        run: |
-          set -euo pipefail
-          install -m 0644 ci/.github/patches/fuxi-logdump.m UniXNU-fuxi/package/fuxi-logdump.m
-          patch -p1 -d UniXNU-fuxi < ci/.github/patches/fuxi-wifi-logdump.patch
-          grep -n 'fuxi-logdump' UniXNU-fuxi/scripts/build-wifi-userspace.py
-      - name: usb debug console
-        # v35 enabled qcom-usb-debug in its boot args; the pinned board.toml leaves it out,
-        # and without it there is no COM port to carry the FXLOG console lines.
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-          path = Path('UniXNU-fuxi/board.toml')
-          text = path.read_text()
-          if 'qcom-usb-debug=1' not in text:
-              # The 8plus256 thermal cap costs the 22 B this needs; the driver default (75 C) stays.
-              text = text.replace('  "cpufreq-boost-max-c=65",\n', '', 1)
-              anchor = '  "usb=1",\n'
-              if anchor not in text:
-                  raise SystemExit('board.toml: usb=1 anchor missing')
-              text = text.replace(anchor, anchor + '  "qcom-usb-debug=1",\n', 1)
-              path.write_text(text)
-          match = re.search(r'(?ms)^kernel_args\s*=\s*\[(.*?)^\]', text)
-          if not match:
-              raise SystemExit('board.toml: kernel_args missing')
-          argv = [v.strip().strip('"') for v in re.findall(r'"(?:[^"\\]|\\.)*"', match.group(1))]
-          line = ' '.join(argv)
-          print('kernel cmdline', len(line.encode()), 'B')
-          if 'qcom-usb-debug=1' not in line:
-              raise SystemExit('qcom-usb-debug=1 not in kernel_args')
-          if len(line.encode()) > 1000:
-              raise SystemExit('kernel cmdline over 1000 B')
-          PY
-          grep -n 'qcom-usb-debug' UniXNU-fuxi/board.toml
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
@@ -272,22 +229,12 @@ jobs:
           if [ "${{ inputs.root_image }}" = "true" ]; then
             extra+=(--keep-dmg)
           fi
-          assets="../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/os-assets"
           python3 scripts/build-fuxi-gpu-addon.py \
             --unixnu ../UniXNU \
             --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
-            --wifi \
-            --audio \
-            --bluetooth \
-            --appsync \
-            --os "${{ inputs.os }}" \
-            --os-launchd-plist "$assets/os-launchd.plist" \
-            --os-bluetoothd "$assets/bluetoothd" \
-            --os-bt-audio-plugin "$assets/BTAudioHALPlugin.driver" \
-            --os-appsync-root "$assets/appsync" \
             "${extra[@]}"
       - name: check rust metal bridge output
         id: bridge-output
