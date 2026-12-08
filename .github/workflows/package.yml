@@ -1,4 +1,4 @@
-name: package
+﻿name: package
 
 # Standard UniXNU packaging workflow (docs/porting/packaging.md).
 # The platform seed comes from the repository secret UNIXNU_UNIQUE_CHIP_ID and is
@@ -60,6 +60,17 @@ jobs:
           fi
           python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
           grep -n 'owned_memory_size\|first_lba\|last_lba\|size_mib' UniXNU-fuxi/board.toml
+      - name: login vmm-present proc filter
+        # Apple ID / FairPlay daemons must see a physical device. AMFI keeps reading
+        # /defaults/vmm-present directly, so this only scopes kern.hv_vmm_present.
+        run: |
+          set -euo pipefail
+          install -m 0644 ci/.github/patches/fuxi-vmm-present-proc-filter.patch \
+            UniXNU-fuxi/patches/xnu/fuxi-vmm-present-proc-filter.patch
+          series=UniXNU-fuxi/patches/xnu/series
+          grep -qx 'fuxi-vmm-present-proc-filter.patch' "$series" || \
+            printf '%s\n' 'fuxi-vmm-present-proc-filter.patch' >> "$series"
+          tail -5 "$series"
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
