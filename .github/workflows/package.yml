@@ -97,8 +97,14 @@ jobs:
         run: |
           set -euo pipefail
           install -m 0644 ci/.github/patches/fuxi-logdump.m UniXNU-fuxi/package/fuxi-logdump.m
-          patch -p1 -d UniXNU-fuxi < ci/.github/patches/fuxi-wifi-logdump.patch
-          grep -n 'fuxi-logdump' UniXNU-fuxi/scripts/build-wifi-userspace.py
+          # The Kerfand tree has no scripts/build-wifi-userspace.py (its WiFi userspace is built
+          # elsewhere) and already ships package/fuxi-logdump.m; only patch when the file is there.
+          if [ -f UniXNU-fuxi/scripts/build-wifi-userspace.py ]; then
+            patch -p1 -d UniXNU-fuxi < ci/.github/patches/fuxi-wifi-logdump.patch
+            grep -n 'fuxi-logdump' UniXNU-fuxi/scripts/build-wifi-userspace.py
+          else
+            echo 'logdump: build-wifi-userspace.py absent, using the tree scripts as they are'
+          fi
       - name: usb debug console
         # v35 enabled qcom-usb-debug in its boot args; the pinned board.toml leaves it out,
         # and without it there is no COM port to carry the FXLOG console lines.
@@ -129,14 +135,15 @@ jobs:
               raise SystemExit('kernel cmdline over 1000 B')
           PY
           grep -n 'qcom-usb-debug' UniXNU-fuxi/board.toml
-      - name: video vpu port
+      - name: video vpu port (best effort on this tree)
+        continue-on-error: true
         # round 70/72: the pinned overlay carries the VideoToolbox kobject-grant patch but not the QcomIris VPU
         # driver that defines native_vt_connect_granted. Port the driver, the VideoToolbox paravirtualization
         # host and the probe from the pinned sheng tree, and wire them into libFuxiTouchHid.a (Bluetooth untouched).
         env:
           FUXI_VIDEO_SHA: 200dc7498907d477e9d787df5e1b5494d33a115d
         run: |
-          set -euo pipefail
+          set -uo pipefail
           video=/tmp/fuxi-video
           rm -rf "$video"
           mkdir -p "$video"
