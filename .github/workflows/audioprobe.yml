@@ -50,9 +50,21 @@ jobs:
           set -euo pipefail
           python3 ../UniXNU/unixnu fetch -D . --os "${{ inputs.os }}" > "$RUNNER_TEMP/fetch.txt" 2>&1 || {
             tail -40 "$RUNNER_TEMP/fetch.txt"; exit 1; }
-          tail -20 "$RUNNER_TEMP/fetch.txt"
+          tail -10 "$RUNNER_TEMP/fetch.txt"
+          echo "--- ipsw fetch OS ---"
+          python3 ../UniXNU/unixnu ipsw fetch --os "${{ inputs.os }}" -D . OS > "$RUNNER_TEMP/os.txt" 2>&1 || {
+            tail -40 "$RUNNER_TEMP/os.txt"; }
+          tail -10 "$RUNNER_TEMP/os.txt" || true
           echo "--- ipsw cache ---"
-          ls -la ../UniXNU/out/ipsw/ || true
+          ls -la ../UniXNU/out/ipsw/*/ || true
+          echo "--- decrypt any .aea ---"
+          shopt -s nullglob
+          for a in ../UniXNU/out/ipsw/*/*.dmg.aea; do
+            out="${a%.aea}"
+            [ -f "$out" ] && continue
+            echo "aea decrypt $a"
+            aea decrypt -i "$a" -o "$out" || echo "aea decrypt failed"
+          done
           ls -la ../UniXNU/out/ipsw/*/ || true
 
       - name: extract audio binaries
