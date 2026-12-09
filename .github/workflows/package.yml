@@ -258,55 +258,65 @@ jobs:
           print('VirtualAudio fixups:', path.read_text().count('VirtualAudio,'))
           PY
           tail -3 "$series"
-      - name: v48 acoustic-id 8023 + spatial-record fixup
-        # v44 dropped acoustic-id 8023 (and the 0x31c354 fixup with it). Without it MobileGestalt
-        # answers AcousticID=0, VirtualAudio looks for /System/Library/Audio/Tunings/AID0, does not
-        # find it, and stays "not initialized yet" -- which is what va(... aid=0 ...) has been saying
-        # all along. Restore both: the id, and the fixup that keeps RoutingSettings_N71 off the
-        # spatial-recording subport that 8023 would otherwise enable.
+      - name: v48b acoustic-id 8023 + haptics + VirtualAudio fixups
+        # Source: SadNutWall/UniXNU-fuxi-Arm64e-27 (reports working speaker audio on this board).
+        # 1) /product/audio acoustic-id 8023: 24A446 only ships
+        #    /System/Library/Audio/Tunings/AID8023/VAD/graph_configurations.plist. With AcousticID=0
+        #    VirtualAudio's DeferredInitialization stays at state 1 ("No Audio Device Available"),
+        #    which is exactly what our va(... aid=0, st=0 ...) line has been reporting.
+        # 2) /product/haptics so MobileGestalt answers DeviceSupportsHaptics=true and CoreHaptics
+        #    routes ringtones / UI feedback to Actuator.
+        # 3) six VirtualAudio text fixups. Four we already had; the two we did not:
+        #    0x1464e0 Playback kHardwareOnlyReadOnly volume-mode precondition (b.ne -> nop)
+        #    0x31caac IsVirtualized(): bl MGCopyAnswer("IsVirtualDevice") -> mov x0,#0.
+        #      With vmm-present=1 it otherwise hijacks GetProductID() to virtual pid 195, so
+        #      RoutingManager skips AID8023 and throws -- setting 8023 alone is not enough.
         run: |
           python3 - <<'PY'
           import glob
           from pathlib import Path
 
-          # 1) /product/audio acoustic-id
           profiles = sorted(glob.glob('UniXNU-fuxi/os-profiles/*/profile.toml'))
           if not profiles:
               raise SystemExit('no os profile.toml in this tree')
           p = Path(profiles[0])
           t = p.read_text()
-          if 'acoustic-id' in t:
-              print('acoustic-id already set:', [l for l in t.splitlines() if 'acoustic-id' in l])
-          else:
-              if '[adt.product.audio.u32]' not in t:
-                  t += '\n[adt.product.audio.u32]\n"acoustic-id" = 8023\n'
-              else:
+          if 'acoustic-id' not in t:
+              if '[adt.product.audio.u32]' in t:
                   head, _, tail = t.partition('[adt.product.audio.u32]')
                   t = head + '[adt.product.audio.u32]\n"acoustic-id" = 8023\n' + tail
-              p.write_text(t)
-              print('acoustic-id 8023 added to', p)
+              else:
+                  t += '\n[adt.product.audio.u32]\n"acoustic-id" = 8023\n'
+          if '[adt.product.haptics.u32]' not in t:
+              t += ('\n[adt.product.haptics.u32]\n'
+                    '"closed-loop" = 1\n'
+                    '"supports-3rd-party-haptics" = 1\n'
+                    '"power-control-features" = 2\n')
+          p.write_text(t)
+          print('profile:', [l.strip() for l in p.read_text().splitlines()
+                             if 'acoustic-id' in l or 'haptics' in l or 'loop' in l or 'power-control' in l])
 
-          # 2) VirtualAudio 0x31c354: ldrb w0,[x19,#0x590] -> mov w0,#0
           b = Path('UniXNU-fuxi/board.toml')
           bt = b.read_text()
-          if 'VirtualAudio,31c354' in bt:
-              print('0x31c354 fixup already present')
-          else:
-              line = '  "VirtualAudio,31c354,60425639,00008052",\n'
-              anchor = '  "VirtualAudio,173350,801d0035,1f2003d5",\n'
-              if anchor in bt:
-                  bt = bt.replace(anchor, anchor + line, 1)
-              else:
-                  idx = bt.find('text_fixups = [')
-                  if idx < 0:
-                      raise SystemExit('text_fixups block not found')
-                  end = bt.find(']', idx)
-                  bt = bt[:end] + line + bt[end:]
+          want = [
+              'VirtualAudio,1460b4,73170036,1f2003d5',
+              'VirtualAudio,10e6e4,000600b7,30000014',
+              'VirtualAudio,35ae74,c0010036,1f2003d5',
+              'VirtualAudio,173350,801d0035,1f2003d5',
+              'VirtualAudio,1464e0,81870054,1f2003d5',
+              'VirtualAudio,31caac,f80a0994,000080d2',
+          ]
+          missing = [w for w in want if w not in bt]
+          if missing:
+              add = ''.join('  "%s",\n' % w for w in missing)
+              idx = bt.find('text_fixups = [')
+              if idx < 0:
+                  raise SystemExit('text_fixups block not found')
+              end = bt.find(']', idx)
+              bt = bt[:end] + add + bt[end:]
               b.write_text(bt)
-              print('0x31c354 fixup added')
-
-          print('board fixups:', [l.strip() for l in b.read_text().splitlines() if 'VirtualAudio,' in l])
-          print('profile audio:', [l.strip() for l in p.read_text().splitlines() if 'acoustic-id' in l])
+          print('VirtualAudio fixups:', [l.strip() for l in b.read_text().splitlines()
+                                         if 'VirtualAudio,' in l])
           PY
 
       - name: audio stack from Kerfand tree
@@ -328,22 +338,31 @@ jobs:
             install -m 0644 "/tmp/kerfand/package/$f" "UniXNU-fuxi/package/$f"
             printf '%s %s bytes sha256:%s\n' "$f" "$(wc -c < "UniXNU-fuxi/package/$f")" "$(shasum -a 256 "UniXNU-fuxi/package/$f" | cut -c1-16)"
           done
-      - name: audio HAL from Kerfand tree
-        # Our hal/ShengAudioPlugIn.c is 40,504 bytes; his is 66,531 and is the one that
-        # reports working speaker audio on this board. It exports ShengAudio_Create, does
-        # not need ShengAudioHalMath.h and only reads ShengAudioAbi fields we already
-        # declare, so it drops in without touching the ABI. -Werror is dropped for it:
-        # the file was never compiled with it and one warning would fail the job.
+      - name: audio stack from SadNutWall tree (proven speaker audio)
+        # His hal/ShengAudioPlugIn.c (59,547 B) is the HAL that reports sound on this board: it
+        # publishes the Speaker device with Telemetry (idx 0) and Tap (idx 1, 'taps'=1) input
+        # streams, which VirtualAudio's TapStreamPolicy needs, plus the Actuator device.
+        # hal/ShengAudioHalMath.h comes with it. The package side (ABI, service, ADSP/QRTR probes,
+        # haptics) is installed from the same tree so the ABI and the HAL stay matched.
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --max-time 300 -o /tmp/kf17.tgz \
-            https://codeload.github.com/Kerfand/UniXNU-Fuxi-Arm64e-iOS17/tar.gz/c15da3fab25629677d42b33be80331ead7530e95
-          mkdir -p /tmp/kf17
-          tar -xzf /tmp/kf17.tgz -C /tmp/kf17 --strip-components=1
-          install -m 0644 /tmp/kf17/device/hal/ShengAudioPlugIn.c UniXNU-fuxi/hal/ShengAudioPlugIn.c
-          printf 'ShengAudioPlugIn.c %s bytes sha256:%s\n' \
-            "$(wc -c < UniXNU-fuxi/hal/ShengAudioPlugIn.c)" \
-            "$(shasum -a 256 UniXNU-fuxi/hal/ShengAudioPlugIn.c | cut -c1-16)"
+          curl -fsSL --retry 3 --max-time 300 -o /tmp/sadnut.tgz \
+            https://codeload.github.com/SadNutWall/UniXNU-fuxi-Arm64e-27/tar.gz/035a231
+          mkdir -p /tmp/sadnut
+          tar -xzf /tmp/sadnut.tgz -C /tmp/sadnut --strip-components=1
+          install -m 0644 /tmp/sadnut/hal/ShengAudioPlugIn.c UniXNU-fuxi/hal/ShengAudioPlugIn.c
+          install -m 0644 /tmp/sadnut/hal/ShengAudioHalMath.h UniXNU-fuxi/hal/ShengAudioHalMath.h
+          for f in ShengAudioAbi.h ShengAudioService.cpp AdspProbe.cpp AudioProbe.cpp \
+                   QcomQrtr.c QcomQrtr.h ShengQrtr.c FuxiHapticsCore.h FuxiHapticsProbe.cpp; do
+            if [ -f "/tmp/sadnut/package/$f" ]; then
+              install -m 0644 "/tmp/sadnut/package/$f" "UniXNU-fuxi/package/$f"
+            fi
+          done
+          for f in hal/ShengAudioPlugIn.c hal/ShengAudioHalMath.h package/ShengAudioAbi.h \
+                   package/ShengAudioService.cpp package/AdspProbe.cpp package/AudioProbe.cpp; do
+            printf '%s %s bytes sha256:%s\n' "$f" "$(wc -c < "UniXNU-fuxi/$f")" \
+              "$(shasum -a 256 "UniXNU-fuxi/$f" | cut -c1-16)"
+          done
           python3 - <<'PY'
           from pathlib import Path
           path = Path('UniXNU-fuxi/scripts/build-audio-hal.py')
