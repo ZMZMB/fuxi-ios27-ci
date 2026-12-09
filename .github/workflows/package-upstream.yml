@@ -263,7 +263,13 @@ jobs:
                   board = sub_line(board, r"(?m)^\s*owned_memory_size\s*=\s*0x[0-9A-Fa-f]+\s*$",
                                    "owned_memory_size = " + OWNED_MEMORY_SIZE,
                                    "board.toml owned_memory_size", args.check)
-                  # first_lba / last_lba: keep upstream (its pre-push-check requires >= 87630592)
+                  # 8+256: the upstream tail window (87630592..124331002) is carved for a 512 GB
+                  # unit; on a 256 GB phone those LBAs run past the end of LUN 0, so every write
+                  # to Data fails with 'device is not ready' and SpringBoard never comes up.
+                  board = sub_line(board, r"(?m)^first_lba\s*=\s*\d+\s*$",
+                                   "first_lba = " + FIRST_LBA, "board.toml first_lba", args.check)
+                  board = sub_line(board, r"(?m)^last_lba\s*=\s*\d+\s*$",
+                                   "last_lba = " + LAST_LBA, "board.toml last_lba", args.check)
 
                   # ---- kernel_args: cpufreq boost ceiling, 22 B of the 33 B left ---------
                   # Driver default is 75 (cpufreq-boost-max-c); 65 trades a little peak
@@ -343,6 +349,19 @@ jobs:
                   else:
                       problems.append("watchdog patch: the policy panic line is not where it was")
 
+              # ---- pre-push-check guard: userdata floor is a 512 GB constant -----------
+              pc_path = root / "scripts" / "pre-push-check.py"
+              pc = read(pc_path)
+              if pc is not None:
+                  if ("< " + FIRST_LBA) in pc:
+                      changes.append("pre-push-check guard: already lowered to " + FIRST_LBA)
+                  elif "< 87630592" in pc:
+                      changes.append("pre-push-check guard: userdata floor 87630592 -> " + FIRST_LBA)
+                      pc = pc.replace("< 87630592", "< " + FIRST_LBA)
+                      write(pc_path, pc, args.check)
+                  else:
+                      problems.append("pre-push-check guard: '< 87630592' not found")
+
               # ---- report -------------------------------------------------------------
               for line in changes:
                   print("[8plus256] " + line)
@@ -362,6 +381,8 @@ jobs:
               for needle, label in (
                   ("size_mib = " + SIZE_MIB, "size_mib"),
                   ("owned_memory_size = " + OWNED_MEMORY_SIZE, "owned_memory_size"),
+                  ("first_lba = " + FIRST_LBA, "first_lba"),
+                  ("last_lba = " + LAST_LBA, "last_lba"),
               ):
                   if needle not in final:
                       print("[8plus256] FAIL board.toml missing %s" % label, file=sys.stderr)
