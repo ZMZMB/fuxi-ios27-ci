@@ -57,14 +57,25 @@ jobs:
           tail -10 "$RUNNER_TEMP/os.txt" || true
           echo "--- ipsw cache ---"
           ls -la ../UniXNU/out/ipsw/*/ || true
-          echo "--- decrypt any .aea ---"
-          shopt -s nullglob
-          for a in ../UniXNU/out/ipsw/*/*.dmg.aea; do
-            out="${a%.aea}"
-            [ -f "$out" ] && continue
-            echo "aea decrypt $a"
-            aea decrypt -i "$a" -o "$out" || echo "aea decrypt failed"
-          done
+          echo "--- decrypt via unixnu Ipsw.disk_image('OS') ---"
+          python3 - <<'PY'
+          import sys, tomllib
+          from pathlib import Path
+          root = Path('.').resolve()
+          board = tomllib.loads((root / 'board.toml').read_text())
+          unixnu = (root / board['package']['unixnu']).resolve()
+          sys.path.insert(0, str(unixnu / 'scripts'))
+          from unixnu.cli import parser as cli_parser
+          from unixnu.config import Context
+          from unixnu.ipsw import Ipsw
+          cli = cli_parser().parse_args(
+              ['build', 'kernel', '--os', 'ios-27.0.1-24A446-v57ap', '-D', str(root)])
+          ctx = Context(cli)
+          dmg = Ipsw(ctx).disk_image('OS')
+          print('DMG', dmg)
+          Path('/tmp/osdmg.txt').write_text(str(dmg))
+          PY
+          cat /tmp/osdmg.txt || true
           ls -la ../UniXNU/out/ipsw/*/ || true
 
       - name: extract audio binaries
@@ -73,11 +84,16 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           dmg=""
-          for f in ../UniXNU/out/ipsw/*/*.dmg; do
-            case "$f" in *Cryptex*|*SystemOS*) continue;; esac
-            dmg="$f"
-            break
-          done
+          if [ -s /tmp/osdmg.txt ]; then
+            dmg="$(cat /tmp/osdmg.txt)"
+          else
+            for f in ../UniXNU/out/ipsw/*/*.dmg; do
+              case "$f" in *Cryptex*|*SystemOS*) continue;; esac
+              [ -s "$f" ] || continue
+              dmg="$f"
+              break
+            done
+          fi
           if [ -z "$dmg" ]; then
             echo "no decrypted .dmg found; listing:"; ls -la ../UniXNU/out/ipsw/*/ || true
             exit 1
