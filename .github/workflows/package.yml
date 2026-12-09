@@ -289,9 +289,7 @@ jobs:
             https://codeload.github.com/Kerfand/UniXNU-Fuxi-Arm64e-iOS17/tar.gz/c15da3fab25629677d42b33be80331ead7530e95
           mkdir -p /tmp/kf17
           tar -xzf /tmp/kf17.tgz -C /tmp/kf17 --strip-components=1
-          # v46: keep our hal/ShengAudioPlugIn.c. Kerfand's 65,511 B copy has no Actuator device and no
-          # ShengAudioSetHaptic call, so haptics cannot work on top of it; only the -Werror relaxation below
-          # is taken from this step.
+          install -m 0644 /tmp/kf17/device/hal/ShengAudioPlugIn.c UniXNU-fuxi/hal/ShengAudioPlugIn.c
           printf 'ShengAudioPlugIn.c %s bytes sha256:%s\n' \
             "$(wc -c < UniXNU-fuxi/hal/ShengAudioPlugIn.c)" \
             "$(shasum -a 256 UniXNU-fuxi/hal/ShengAudioPlugIn.c | cut -c1-16)"
@@ -304,49 +302,6 @@ jobs:
               path.write_text(text)
           print('Werror still present:', "'-Werror'" in path.read_text())
           PY
-      - name: haptics self-test
-        # fuxi v46: the kernel service publishes FuxiHapHal only when boot-arg fuxi-hap-hal=1 is set, and
-        # the plug-in publishes its "Actuator" device (VirtualAudio's haptic VAD) only when it reads that
-        # property at Initialize; on v45 nothing ever called ShengAudioSetHaptic. Default the switch on and
-        # fire one tap through the whole chain at load, so a boot proves HAL -> service -> fuxi_haptics_set
-        # -> PM8550B without iOS having to route to the VAD.
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-
-          svc = Path('UniXNU-fuxi/package/ShengAudioService.cpp')
-          t = svc.read_text()
-          if 'uint32_t hapHal = 1;' in t:
-              print('FuxiHapHal default already on')
-          else:
-              if t.count('uint32_t hapHal = 0;') != 1:
-                  raise SystemExit('ShengAudioService.cpp: hapHal default anchor not found')
-              t = t.replace('uint32_t hapHal = 0;', 'uint32_t hapHal = 1;', 1)
-              svc.write_text(t)
-              print('FuxiHapHal default 0 -> 1 (boot-arg still overrides)')
-
-          hal = Path('UniXNU-fuxi/hal/ShengAudioPlugIn.c')
-          h = hal.read_text()
-          if 'haptics self-test rc' in h:
-              print('HAL self-test already present')
-          else:
-              anchor = ('        gHapHal = 1;\n'
-                        '        os_log_error(OS_LOG_DEFAULT, "ShengAudio: Actuator device published (fuxi-hap-hal)");\n')
-              if h.count(anchor) != 1:
-                  raise SystemExit('ShengAudioPlugIn.c: Actuator publish anchor not found')
-              block = anchor + (
-                  '        // fuxi v46 haptics self-test: one tap through HAL -> ShengAudioSetHaptic -> fuxi_haptics_set\n'
-                  '        // -> PM8550B, so the boot log states the chain works even if iOS never routes to the VAD.\n'
-                  '        const uint64_t selftest[2] = {64, 200};\n'
-                  '        const kern_return_t sr = IOConnectCallScalarMethod(gConnect, ShengAudioSetHaptic, selftest, 2, NULL, NULL);\n'
-                  '        os_log_error(OS_LOG_DEFAULT, "ShengAudio: haptics self-test rc=%d", (int)sr);\n')
-              hal.write_text(h.replace(anchor, block, 1))
-              print('HAL self-test inserted')
-          PY
-          grep -n 'haptics self-test rc' UniXNU-fuxi/hal/ShengAudioPlugIn.c
-          grep -n 'uint32_t hapHal' UniXNU-fuxi/package/ShengAudioService.cpp
-
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
