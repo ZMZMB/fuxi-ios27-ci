@@ -284,6 +284,16 @@ jobs:
           print('VirtualAudio fixups:', path.read_text().count('VirtualAudio,'))
           PY
           tail -3 "$series"
+      - uses: actions/checkout@v4
+        with:
+          repository: Mrioosts/UniXNU
+          path: UniXNU
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: Mrioosts/uefi-fuxi
+          path: uefi-fuxi
+          submodules: recursive
       - name: text-fixup engine diagnostics
         # The six VirtualAudio fixup sites match the 24A446 IPSW bytes byte-for-byte,
         # yet boot reports fixup=10/7. Print, for the VirtualAudio entries only, which
