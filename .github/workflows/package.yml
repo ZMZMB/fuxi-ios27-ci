@@ -247,9 +247,6 @@ jobs:
               '  "VirtualAudio,35ae74,c0010036,1f2003d5",\n'
               '  # round 67: the speaker-protection audit terminates audiomxd when a VAD is routed to the speaker; drop its branch (0x173350).\n'
               '  "VirtualAudio,173350,801d0035,1f2003d5",\n'
-              '  # acoustic-id 8023: VirtualAudio caches "spatial/cinematic recording capable" = helper() && (acoustic-id >> 4) > 500;\n'
-              '  # 8023 >> 4 = 501 would build the spatial-recording subport and throw, so force that cached load (0x31c354) to 0.\n'
-              '  "VirtualAudio,31c354,60425639,00008052",\n'
           )
           if 'VirtualAudio,1460b4' in text:
               print('VirtualAudio fixups already present')
@@ -259,25 +256,23 @@ jobs:
                   raise SystemExit('board.toml: text_fixups anchor missing')
               path.write_text(text.replace(anchor, anchor + block, 1))
           print('VirtualAudio fixups:', path.read_text().count('VirtualAudio,'))
-          import re
-          profile = Path('UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml')
-          ptext = profile.read_text()
-          if '\n[adt.product.audio.u32]' in ptext:
-              print('acoustic-id already present')
-          else:
-              ptext, removed = re.subn(r'(?m)^# Do NOT set \[adt\.product\.audio\.u32\].*(?:\n#.*)*\n?', '', ptext)
-              print('stale acoustic-id comment removed:', removed)
-              ptext += (
-                  '\n# fuxi audio: /product/audio acoustic-id is MobileGestalt AcousticID. VirtualAudio reads its tuning\n'
-                  '# directory from it (/System/Library/Audio/Tunings/AID8023, the only one on 24A446) and builds the\n'
-                  '# speaker VAD graph with it. board.toml removes the 0x31c354 cinematic-recording branch it would trip.\n'
-                  '[adt.product.audio.u32]\n'
-                  '"acoustic-id" = 8023\n'
-              )
-              profile.write_text(ptext)
-          print('acoustic-id:', '8023' in profile.read_text())
           PY
           tail -3 "$series"
+      - name: audio stack from Kerfand tree
+        # Our tree is the sheng baseline: QcomQrtr.c is 376 B and ShengAudioService.cpp 293 B smaller than
+        # Kerfand's iOS 27 tree, and the ADSP audiopd never answers ("dsp 0 answers 0"). His tree reports
+        # working speaker audio (CS35L41 + ADSP) with the same four VirtualAudio fixups, so take his four
+        # audio sources verbatim; the fixups above stay exactly as they are in his board.toml.
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 300 -o /tmp/kerfand.tgz \
+            https://codeload.github.com/Kerfand/UniXNU-fuxi/tar.gz/19cb2188f1842d80dd25aa916db51278bea5298a
+          mkdir -p /tmp/kerfand
+          tar -xzf /tmp/kerfand.tgz -C /tmp/kerfand --strip-components=1
+          for f in QcomQrtr.c ShengAudioService.cpp AudioProbe.cpp AdspProbe.cpp; do
+            install -m 0644 "/tmp/kerfand/package/$f" "UniXNU-fuxi/package/$f"
+            printf '%s %s bytes sha256:%s\n' "$f" "$(wc -c < "UniXNU-fuxi/package/$f")" "$(shasum -a 256 "UniXNU-fuxi/package/$f" | cut -c1-16)"
+          done
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
