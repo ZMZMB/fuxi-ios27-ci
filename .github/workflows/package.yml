@@ -259,17 +259,19 @@ jobs:
           PY
           tail -3 "$series"
       - name: audio stack from Kerfand tree
-        # Our tree is the sheng baseline: QcomQrtr.c is 376 B and ShengAudioService.cpp 293 B smaller than
-        # Kerfand's iOS 27 tree, and the ADSP audiopd never answers ("dsp 0 answers 0"). His tree reports
-        # working speaker audio (CS35L41 + ADSP) with the same four VirtualAudio fixups, so take his four
-        # audio sources verbatim; the fixups above stay exactly as they are in his board.toml.
+        # Our tree is the sheng baseline: QcomQrtr is 376 B smaller and lacks the
+        # `lookups` member AdspProbe needs, and the ADSP audiopd never answers
+        # ("dsp 0 answers 0"). Take his ADSP/AudioProbe sources with their headers so
+        # the pair stays consistent. ShengAudioService.cpp and ShengAudioAbi.h stay
+        # ours: his copy routes the haptics selector into fuxi_haptics_set (absent
+        # here) and ours carries the VirtualAudio diag fields the HAL plugin writes.
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 --max-time 300 -o /tmp/kerfand.tgz \
             https://codeload.github.com/Kerfand/UniXNU-fuxi/tar.gz/19cb2188f1842d80dd25aa916db51278bea5298a
           mkdir -p /tmp/kerfand
           tar -xzf /tmp/kerfand.tgz -C /tmp/kerfand --strip-components=1
-          for f in QcomQrtr.c ShengAudioService.cpp AudioProbe.cpp AdspProbe.cpp; do
+          for f in AudioProbe.cpp AdspProbe.cpp QcomQrtr.c QcomQrtr.h QcomGlink.h; do
             install -m 0644 "/tmp/kerfand/package/$f" "UniXNU-fuxi/package/$f"
             printf '%s %s bytes sha256:%s\n' "$f" "$(wc -c < "UniXNU-fuxi/package/$f")" "$(shasum -a 256 "UniXNU-fuxi/package/$f" | cut -c1-16)"
           done
