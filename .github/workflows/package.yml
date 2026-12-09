@@ -408,6 +408,67 @@ jobs:
               raise SystemExit('no native-text-fixup.patch found')
           PY
           grep -c TEXTFIX UniXNU/patches/xnu/native-text-fixup.patch
+      - name: text-fixup fast path
+        # vm_page_validate_cs_mapped() returns as soon as the validation bitmap already knows
+        # the page, so cs_validate_page() -- and the text fixups hooked behind it -- never ran
+        # for VirtualAudio's bulk-validated pages. 0x1460b4, 0x10e6e4 and 0x173350 stayed
+        # unapplied (fixup=10/7 since v40) and the 0x173350 speaker-protection audit is what
+        # SIGTRAPs audiomxd. Apply the same table on that fast path, through the physical
+        # aperture, once the page is known-good.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path('UniXNU-fuxi/patches/xnu/native-text-fixup.patch')
+          text = path.read_text()
+          if 'fuxi fast path' in text:
+              print('fast path hunk already present')
+              raise SystemExit(0)
+
+          ctx = [
+              '\tconst void      *kaddr)',
+              '{',
+              '\tif (!vm_page_validate_cs_fast(page, fault_page_size, fault_phys_offset)) {',
+              '\t\tvm_page_validate_cs_mapped_slow(page, kaddr);',
+              '\t}',
+          ]
+          add = [
+              '#if __arm64__',
+              '\t/* fuxi fast path: the validation bitmap already knows this page, so',
+              '\t * cs_validate_page() and its text fixups never ran for it. */',
+              '\telse if (cs_text_fixup_applied < cs_text_fixup_parsed) {',
+              '\t\textern uint32_t cs_text_fixup_parsed, cs_text_fixup_applied;',
+              '\t\tvm_object_t fixup_object = VM_PAGE_OBJECT(page);',
+              '\t\tstruct vnode *fixup_vnode = (fixup_object->pager != NULL) ?',
+              '\t\t    vnode_pager_lookup_vnode(fixup_object->pager) : NULL;',
+              '\t\tif (fixup_vnode != NULL &&',
+              '\t\t    cs_text_fixup_page(fixup_vnode,',
+              '\t\t    page->vmp_offset + fixup_object->paging_offset,',
+              '\t\t    (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(page) << PAGE_SHIFT)) != 0) {',
+              '\t\t\tcache_sync_page(VM_PAGE_GET_PHYS_PAGE(page));',
+              '\t\t}',
+              '\t}',
+              '#endif',
+          ]
+          body = [' ' + line for line in ctx]
+          body += ['+' + line for line in add]
+          body += [' }']
+          old = len(ctx) + 1
+          new = old + len(add)
+          hunk = (
+              'diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c\n'
+              '--- a/osfmk/vm/vm_fault.c\n'
+              '+++ b/osfmk/vm/vm_fault.c\n'
+              '@@ -7809,%d +7809,%d @@ vm_page_validate_cs_mapped(\n' % (old, new)
+              + '\n'.join(body) + '\n'
+          )
+          if not text.endswith('\n'):
+              text += '\n'
+          path.write_text(text + hunk)
+          print('appended fast-path hunk: old %d new %d' % (old, new))
+          PY
+          grep -c 'fuxi fast path' UniXNU-fuxi/patches/xnu/native-text-fixup.patch
       - name: fuxi 8+256 dram window
         working-directory: uefi-fuxi
         run: |
