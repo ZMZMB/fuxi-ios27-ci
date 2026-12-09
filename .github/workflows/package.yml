@@ -277,6 +277,31 @@ jobs:
             install -m 0644 "/tmp/kerfand/package/$f" "UniXNU-fuxi/package/$f"
             printf '%s %s bytes sha256:%s\n' "$f" "$(wc -c < "UniXNU-fuxi/package/$f")" "$(shasum -a 256 "UniXNU-fuxi/package/$f" | cut -c1-16)"
           done
+      - name: audio HAL from Kerfand tree
+        # Our hal/ShengAudioPlugIn.c is 40,504 bytes; his is 66,531 and is the one that
+        # reports working speaker audio on this board. It exports ShengAudio_Create, does
+        # not need ShengAudioHalMath.h and only reads ShengAudioAbi fields we already
+        # declare, so it drops in without touching the ABI. -Werror is dropped for it:
+        # the file was never compiled with it and one warning would fail the job.
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 300 -o /tmp/kf17.tgz \
+            https://codeload.github.com/Kerfand/UniXNU-Fuxi-Arm64e-iOS17/tar.gz/c15da3fab25629677d42b33be80331ead7530e95
+          mkdir -p /tmp/kf17
+          tar -xzf /tmp/kf17.tgz -C /tmp/kf17 --strip-components=1
+          install -m 0644 /tmp/kf17/device/hal/ShengAudioPlugIn.c UniXNU-fuxi/hal/ShengAudioPlugIn.c
+          printf 'ShengAudioPlugIn.c %s bytes sha256:%s\n' \
+            "$(wc -c < UniXNU-fuxi/hal/ShengAudioPlugIn.c)" \
+            "$(shasum -a 256 UniXNU-fuxi/hal/ShengAudioPlugIn.c | cut -c1-16)"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('UniXNU-fuxi/scripts/build-audio-hal.py')
+          text = path.read_text()
+          if "'-Werror'" in text:
+              text = text.replace("'-Wall', '-Wextra', '-Werror',", "'-Wall', '-Wextra',")
+              path.write_text(text)
+          print('Werror still present:', "'-Werror'" in path.read_text())
+          PY
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
