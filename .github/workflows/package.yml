@@ -308,13 +308,31 @@ jobs:
           ]
           missing = [w for w in want if w not in bt]
           if missing:
-              add = ''.join('  "%s",\n' % w for w in missing)
-              idx = bt.find('text_fixups = [')
-              if idx < 0:
+              lines = bt.splitlines(keepends=True)
+              ti = next((i for i, l in enumerate(lines) if l.lstrip().startswith('text_fixups')), None)
+              if ti is None:
                   raise SystemExit('text_fixups block not found')
-              end = bt.find(']', idx)
-              bt = bt[:end] + add + bt[end:]
+              if ']' in lines[ti]:
+                  line = lines[ti]
+                  pos = line.rfind(']')
+                  head = line[:pos].rstrip()
+                  sep = '' if head.endswith('[') else ' '
+                  ins = ''.join('%s"%s",' % (sep if n == 0 else ' ', w)
+                                for n, w in enumerate(missing))
+                  lines[ti] = head + ins + line[pos:]
+              else:
+                  vi = max((i for i, l in enumerate(lines)
+                            if l.strip().startswith('"VirtualAudio,')), default=ti)
+                  lines[vi + 1:vi + 1] = ['  "%s",\n' % w for w in missing]
+              bt = ''.join(lines)
               b.write_text(bt)
+          import tomllib
+          tomllib.loads(b.read_text())
+          print('board.toml parses ok')
+          keep = b.read_text().splitlines()
+          at = next(i for i, l in enumerate(keep) if l.lstrip().startswith('text_fixups'))
+          print('--- text_fixups ---')
+          print('\n'.join(keep[at:at + 14]))
           print('VirtualAudio fixups:', [l.strip() for l in b.read_text().splitlines()
                                          if 'VirtualAudio,' in l])
           PY
@@ -794,7 +812,8 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          f=$(find UniXNU/out -path '*ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf' | head -1)
+          if [ ! -d UniXNU/out ]; then echo 'no UniXNU/out (kernel build skipped)'; exit 0; fi
+          f=$(find UniXNU/out -path '*ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf' 2>/dev/null | head -1)
           if [ -z "$f" ]; then echo 'no native kernel image built'; exit 0; fi
           python3 - "$f" <<'PY'
           import struct, sys
