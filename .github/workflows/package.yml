@@ -409,31 +409,24 @@ jobs:
           PY
           grep -c TEXTFIX UniXNU/patches/xnu/native-text-fixup.patch
       - name: text-fixup fast path
-        # vm_page_validate_cs_mapped() returns as soon as the validation bitmap already knows
-        # the page, so cs_validate_page() -- and the text fixups hooked behind it -- never ran
-        # for VirtualAudio's bulk-validated pages. 0x1460b4, 0x10e6e4 and 0x173350 stayed
-        # unapplied (fixup=10/7 since v40) and the 0x173350 speaker-protection audit is what
-        # SIGTRAPs audiomxd. Apply the same table on that fast path, through the physical
-        # aperture, once the page is known-good.
+        # vm_page_validate_cs_mapped() returns as soon as the validation bitmap already knows the page,
+        # so cs_validate_page() -- and the text fixups hooked behind it -- never ran for VirtualAudio's
+        # bulk-validated pages. 0x1460b4, 0x10e6e4 and 0x173350 stayed unapplied (fixup=10/7 since v40)
+        # and the 0x173350 speaker-protection audit is what SIGTRAPs audiomxd. Apply the same table on
+        # that fast path, through the physical aperture, once the page is known-good.
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
 
-          path = Path('UniXNU-fuxi/patches/xnu/native-text-fixup.patch')
-          text = path.read_text()
-          if 'fuxi fast path' in text:
-              print('fast path hunk already present')
-              raise SystemExit(0)
-
-          ctx = [
+          CTX = [
               '\tconst void      *kaddr)',
               '{',
               '\tif (!vm_page_validate_cs_fast(page, fault_page_size, fault_phys_offset)) {',
               '\t\tvm_page_validate_cs_mapped_slow(page, kaddr);',
               '\t}',
           ]
-          add = [
+          ADD = [
               '#if __arm64__',
               '\t/* fuxi fast path: the validation bitmap already knows this page, so',
               '\t * cs_validate_page() and its text fixups never ran for it. */',
@@ -451,24 +444,37 @@ jobs:
               '\t}',
               '#endif',
           ]
-          body = [' ' + line for line in ctx]
-          body += ['+' + line for line in add]
-          body += [' }']
-          old = len(ctx) + 1
-          new = old + len(add)
-          hunk = (
-              'diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c\n'
-              '--- a/osfmk/vm/vm_fault.c\n'
-              '+++ b/osfmk/vm/vm_fault.c\n'
-              '@@ -7809,%d +7809,%d @@ vm_page_validate_cs_mapped(\n' % (old, new)
-              + '\n'.join(body) + '\n'
-          )
-          if not text.endswith('\n'):
-              text += '\n'
-          path.write_text(text + hunk)
-          print('appended fast-path hunk: old %d new %d' % (old, new))
+
+          patched = 0
+          for path in (Path('UniXNU/patches/xnu/native-text-fixup.patch'),
+                       Path('UniXNU/patches/xnu-12377/native-text-fixup.patch')):
+              if not path.is_file():
+                  continue
+              text = path.read_text()
+              if 'fuxi fast path' in text:
+                  print('already patched:', path)
+                  patched += 1
+                  continue
+              body = [' ' + line for line in CTX]
+              body += ['+' + line for line in ADD]
+              body += [' }']
+              old = len(CTX) + 1
+              new = old + len(ADD)
+              hunk = (
+                  'diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c\n'
+                  '--- a/osfmk/vm/vm_fault.c\n'
+                  '+++ b/osfmk/vm/vm_fault.c\n'
+                  '@@ -7809,%d +7809,%d @@ vm_page_validate_cs_mapped(\n' % (old, new)
+                  + '\n'.join(body) + '\n'
+              )
+              if not text.endswith('\n'):
+                  text += '\n'
+              path.write_text(text + hunk)
+              print('appended fast-path hunk to %s: old %d new %d' % (path, old, new))
+              patched += 1
+          if patched == 0:
+              raise SystemExit('no native-text-fixup.patch under UniXNU/patches')
           PY
-          grep -c 'fuxi fast path' UniXNU-fuxi/patches/xnu/native-text-fixup.patch
       - name: fuxi 8+256 dram window
         working-directory: uefi-fuxi
         run: |
