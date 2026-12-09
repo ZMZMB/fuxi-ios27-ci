@@ -1,0 +1,182 @@
+name: audioprobe
+
+# Read-only probe: pull VirtualAudio and audiomxd out of the 24A446 OS image and
+# print the bytes/disassembly at the board.toml text-fixup sites, so the three
+# fixups that never apply (0x1460b4, 0x10e6e4, 0x173350) can be checked against
+# the real binary without a full package build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile"
+        type: string
+        default: "ios-27.0.1-24A446-v57ap"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: fuxi tree (pinned overlay)
+        run: |
+          set -euo pipefail
+          mkdir -p UniXNU-fuxi
+          curl -fsSL -o /tmp/fuxi-tree.tgz "https://aka.doubaocdn.com/s/4Djv95JJlM"
+          tar xzf /tmp/fuxi-tree.tgz -C UniXNU-fuxi --strip-components=1
+          ls UniXNU-fuxi | head -20
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Mrioosts/UniXNU
+          path: UniXNU
+          submodules: recursive
+
+      - name: tools
+        run: |
+          brew install blacktop/tap/ipsw llvm
+          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+
+      - name: fetch OS image
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          python3 ../UniXNU/unixnu fetch -D . --os "${{ inputs.os }}" > "$RUNNER_TEMP/fetch.txt" 2>&1 || {
+            tail -40 "$RUNNER_TEMP/fetch.txt"; exit 1; }
+          tail -20 "$RUNNER_TEMP/fetch.txt"
+          echo "--- ipsw cache ---"
+          ls -la ../UniXNU/out/ipsw/ || true
+          ls -la ../UniXNU/out/ipsw/*/ || true
+
+      - name: extract audio binaries
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dmg=""
+          for f in ../UniXNU/out/ipsw/*/*.dmg; do
+            case "$f" in *Cryptex*|*SystemOS*) continue;; esac
+            dmg="$f"
+            break
+          done
+          if [ -z "$dmg" ]; then
+            echo "no decrypted .dmg found; listing:"; ls -la ../UniXNU/out/ipsw/*/ || true
+            exit 1
+          fi
+          echo "dmg=$dmg"
+          hdiutil attach -readonly -noverify -nobrowse "$dmg" || {
+            echo "attach failed"; exit 1; }
+          echo "--- volumes ---"
+          ls /Volumes
+          va=$(find /Volumes -maxdepth 10 -type f -name VirtualAudio 2>/dev/null | head -1)
+          am=$(find /Volumes -maxdepth 10 -type f -name audiomxd 2>/dev/null | head -1)
+          echo "VirtualAudio=$va"
+          echo "audiomxd=$am"
+          mkdir -p "$RUNNER_TEMP/out"
+          [ -n "$va" ] && cp "$va" "$RUNNER_TEMP/out/VirtualAudio"
+          [ -n "$am" ] && cp "$am" "$RUNNER_TEMP/out/audiomxd"
+          [ -n "$va" ] && wc -c "$RUNNER_TEMP/out/VirtualAudio" && shasum -a 256 "$RUNNER_TEMP/out/VirtualAudio"
+          [ -n "$am" ] && wc -c "$RUNNER_TEMP/out/audiomxd" && shasum -a 256 "$RUNNER_TEMP/out/audiomxd"
+          hdiutil detach -force "$dmg" || true
+
+      - name: dump fixup sites
+        run: |
+          set -euo pipefail
+          va="$RUNNER_TEMP/out/VirtualAudio"
+          am="$RUNNER_TEMP/out/audiomxd"
+          [ -f "$va" ] || { echo "VirtualAudio missing"; exit 0; }
+
+          echo "=== Mach-O segments (file offset -> vmaddr) ==="
+          python3 - "$va" <<'PY'
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read()
+          magic, = struct.unpack_from('<I', d, 0)
+          print('magic', hex(magic), 'cputype', hex(struct.unpack_from('<I', d, 4)[0]))
+          ncmds, = struct.unpack_from('<I', d, 16)
+          off = 32
+          for _ in range(ncmds):
+              cmd, size = struct.unpack_from('<II', d, off)
+              if cmd == 0x19:
+                  name = d[off + 8:off + 24].rstrip(b'\0').decode(errors='replace')
+                  vmaddr, vmsize, fileoff, filesize = struct.unpack_from('<QQQQ', d, off + 24)
+                  print(f'{name:16s} vm {vmaddr:#x}+{vmsize:#x}  file {fileoff:#x}+{filesize:#x}')
+              off += size
+          PY
+
+          for off in 1460b4 10e6e4 173350 16970 2e5bb0 35ae74 1464e0 31c354; do
+            echo "=== VirtualAudio file offset 0x$off (0x20 before) ==="
+            xxd -g 4 -s $((0x$off - 0x20)) -l 0x40 "$va" || echo "out of range"
+          done
+
+          echo "=== VirtualAudio disassembly around the sites ==="
+          llvm-objdump --macho --disassemble "$va" > "$RUNNER_TEMP/out/VirtualAudio.s" 2>/dev/null || \
+            llvm-objdump -d "$va" > "$RUNNER_TEMP/out/VirtualAudio.s" 2>/dev/null || true
+          wc -l "$RUNNER_TEMP/out/VirtualAudio.s" || true
+          python3 - "$va" "$RUNNER_TEMP/out/VirtualAudio.s" <<'PY'
+          import struct, sys, re
+          va, s = sys.argv[1], sys.argv[2]
+          d = open(va, 'rb').read()
+          ncmds, = struct.unpack_from('<I', d, 16)
+          off, segs = 32, []
+          for _ in range(ncmds):
+              cmd, size = struct.unpack_from('<II', d, off)
+              if cmd == 0x19:
+                  vmaddr, vmsize, fileoff, filesize = struct.unpack_from('<QQQQ', d, off + 24)
+                  segs.append((fileoff, filesize, vmaddr))
+              off += size
+          def vm_of(foff):
+              for fileoff, filesize, vmaddr in segs:
+                  if fileoff <= foff < fileoff + filesize:
+                      return vmaddr + (foff - fileoff)
+              return None
+          want = {0x1460b4: '1460b4', 0x10e6e4: '10e6e4', 0x173350: '173350',
+                  0x16970: '16970', 0x2e5bb0: '2e5bb0', 0x35ae74: '35ae74'}
+          try:
+              lines = open(s, errors='replace').read().splitlines()
+          except OSError:
+              lines = []
+          for foff, tag in want.items():
+              vm = vm_of(foff)
+              print(f'--- {tag}: file {foff:#x} -> vm {vm if vm is None else hex(vm)}')
+              if vm is None or not lines:
+                  continue
+              hit = None
+              for i, line in enumerate(lines):
+                  m = re.match(r'\s*([0-9a-f]+):', line)
+                  if m and int(m.group(1), 16) == vm:
+                      hit = i
+                      break
+              if hit is None:
+                  print('   (no disassembly line matched)')
+                  continue
+              for line in lines[max(0, hit - 4):hit + 5]:
+                  print('   ' + line.rstrip())
+          PY
+
+          if [ -f "$am" ]; then
+            echo "=== audiomxd: trap/assert sites ==="
+            wc -c "$am"
+            echo "--- strings mentioning protection / volume mode ---"
+            strings -t x "$am" | grep -i -E "protection|readonly|read-only|cinematic|DSP config|precondition" | head -40 || true
+            echo "--- brk #1 (0xd4200020) occurrences via objdump ---"
+            llvm-objdump --macho --disassemble "$am" > "$RUNNER_TEMP/out/audiomxd.s" 2>/dev/null || \
+              llvm-objdump -d "$am" > "$RUNNER_TEMP/out/audiomxd.s" 2>/dev/null || true
+            grep -c -E "brk\s+#1" "$RUNNER_TEMP/out/audiomxd.s" || true
+          fi
+
+      - name: upload dump
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audioprobe-${{ inputs.os }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/out
