@@ -1,0 +1,73 @@
+name: fetch-am-libs
+
+# One-off helper: pull the Apple Music Android package, take the arm64 CoreADI /
+# storeapi / CoreFP libraries out of split_config.arm64_v8a.apk, and upload them.
+# These three .so files are not redistributable in any repository, so they are only
+# passed around as a build artifact.
+on:
+  workflow_dispatch:
+
+jobs:
+  libs:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: download Apple Music package
+        run: |
+          set -euxo pipefail
+          UA='Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+          ok=0
+          for u in \
+            "https://d.apkpure.com/b/XAPK/com.apple.android.music?version=latest" \
+            "https://d.apkpure.com/b/APK/com.apple.android.music?version=latest" \
+            "https://d.apkpure.net/b/XAPK/com.apple.android.music?version=latest" ; do
+            echo "try $u"
+            if curl -fSL -A "$UA" --max-time 420 -o pkg "$u" && [ "$(stat -c%s pkg)" -gt 5000000 ]; then ok=1; break; fi
+          done
+          ls -l pkg || true
+          if [ "$ok" != 1 ]; then
+            echo '--- direct endpoints failed, trying the download page ---'
+            curl -sSL -A "$UA" --max-time 120 -o page.html "https://apkpure.net/apple-music/com.apple.android.music/download" || true
+            grep -oE 'https://[^"'"'"' ]+\.(apk|xapk|apks)' page.html | head -5 || true
+            exit 1
+          fi
+          file pkg || true
+      - name: extract arm64 libraries
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import io, struct, zipfile
+
+          WANT = ('libCoreADI.so', 'libstoreapi.so', 'libCoreFP.so', 'libCoreLSKD.so')
+          found = {}
+
+          def scan(zf, depth=0):
+              if depth > 3:
+                  return
+              for info in zf.infolist():
+                  name = info.filename
+                  base = name.rsplit('/', 1)[-1]
+                  if base in WANT and '/arm64-v8a/' in name:
+                      data = zf.read(info)
+                      if data[:4] == b'\x7fELF' and struct.unpack_from('<H', data, 18)[0] == 183:
+                          found.setdefault(base, data)
+                  elif name.endswith(('.apk', '.apks', '.xapk')) and info.file_size > 1_000_000:
+                      try:
+                          scan(zipfile.ZipFile(io.BytesIO(zf.read(info))), depth + 1)
+                      except Exception as exc:
+                          print('nested skip', name, exc)
+
+          scan(zipfile.ZipFile('pkg'))
+          if not found:
+              raise SystemExit('no arm64 libraries found in the package')
+          import os
+          os.makedirs('out', exist_ok=True)
+          for name, data in found.items():
+              open('out/' + name, 'wb').write(data)
+              print('%-18s %9d bytes' % (name, len(data)))
+          PY
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: am-arm64-libs
+          path: out/*
+          if-no-files-found: error
