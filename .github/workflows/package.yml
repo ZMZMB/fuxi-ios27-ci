@@ -262,7 +262,9 @@ jobs:
         # Our tree is the sheng baseline: QcomQrtr is 376 B smaller and lacks the
         # `lookups` member AdspProbe needs, and the ADSP audiopd never answers
         # ("dsp 0 answers 0"). Take his ADSP/AudioProbe sources with their headers so
-        # the pair stays consistent. ShengAudioService.cpp and ShengAudioAbi.h stay
+        # the pair stays consistent. ShengQrtr.c carries the fuxi_qrtr() accessor his
+        # AdspProbe calls (our copy lacks it) and is otherwise identical.
+        # ShengAudioService.cpp and ShengAudioAbi.h stay
         # ours: his copy routes the haptics selector into fuxi_haptics_set (absent
         # here) and ours carries the VirtualAudio diag fields the HAL plugin writes.
         run: |
@@ -271,7 +273,7 @@ jobs:
             https://codeload.github.com/Kerfand/UniXNU-fuxi/tar.gz/19cb2188f1842d80dd25aa916db51278bea5298a
           mkdir -p /tmp/kerfand
           tar -xzf /tmp/kerfand.tgz -C /tmp/kerfand --strip-components=1
-          for f in AudioProbe.cpp AdspProbe.cpp QcomQrtr.c QcomQrtr.h QcomGlink.h; do
+          for f in AudioProbe.cpp AdspProbe.cpp QcomQrtr.c QcomQrtr.h QcomGlink.h ShengQrtr.c; do
             install -m 0644 "/tmp/kerfand/package/$f" "UniXNU-fuxi/package/$f"
             printf '%s %s bytes sha256:%s\n' "$f" "$(wc -c < "UniXNU-fuxi/package/$f")" "$(shasum -a 256 "UniXNU-fuxi/package/$f" | cut -c1-16)"
           done
