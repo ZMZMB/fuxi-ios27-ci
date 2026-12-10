@@ -41,6 +41,14 @@ on:
         description: "Source ref (branch, tag or sha) for the fuxi tree"
         type: string
         default: "77a5533ad9f21b17f836489994e4fbdf8def4417"
+      overlay_repo:
+        description: "Optional owner/name to overlay Apple ID sources from (empty = none)"
+        type: string
+        default: ""
+      overlay_ref:
+        description: "Ref of overlay_repo"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -102,6 +110,19 @@ jobs:
           echo -n "wipe function occurrences in patch: "
           grep -c "native_ls_store_drop" patches/xnu/fuxi-staged-apps-union.patch || true
           grep -n "native_ls_store_status" patches/xnu/fuxi-staged-apps-union.patch | head -5
+      - name: overlay Apple ID sources
+        if: ${{ inputs.overlay_repo != '' }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/${{ inputs.overlay_repo }}/${{ inputs.overlay_ref }}"
+          for f in package/FuxiAppleID.mm package/fuxi-fpengine.mm package/fuxi-logdump.m; do
+            url="$base/$f"
+            code=$(curl -s -o /tmp/ov.tmp -w '%{http_code}' "$url")
+            if [ "$code" != "200" ]; then echo "overlay: $f -> HTTP $code, skipped"; continue; fi
+            cp /tmp/ov.tmp "$f"
+            echo "overlay: $f <- $url ($(wc -c < "$f") bytes)"
+          done
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
