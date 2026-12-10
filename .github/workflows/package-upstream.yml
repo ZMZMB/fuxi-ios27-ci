@@ -80,7 +80,7 @@ jobs:
           path: uefi-fuxi
           submodules: recursive
       - name: revert b638503 + 93ffa32 (restore the LaunchServices store wipe)
-        if: ${{ inputs.repo == 'Mrioosts/UniXNU-fuxi' }}
+        if: ${{ inputs.repo == 'Mrioosts/UniXNU-fuxi' && inputs.upstream_ref == '77a5533ad9f21b17f836489994e4fbdf8def4417' }}
         # b638503 replaced native_ls_store_drop() with a no-op and reworked the staged-apps union
         # patch; 93ffa32 then re-cut the context of fuxi-audio-hal-mount.patch to match that no-op.
         # On the persisted 60 GiB Data volume the LaunchServices database V50 built stays in place
