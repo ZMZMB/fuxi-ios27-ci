@@ -33,6 +33,14 @@ on:
         description: "Optional URL to Apple Music arm64-v8a .zip/.apk/.apks/.tar.gz containing libCoreADI.so & libstoreapi.so (overrides FUXI_FP_ENGINES_URL secret)"
         type: string
         default: ""
+      repo:
+        description: "Source repository owner/name for the fuxi tree"
+        type: string
+        default: "Mrioosts/UniXNU-fuxi"
+      upstream_ref:
+        description: "Source ref (branch, tag or sha) for the fuxi tree"
+        type: string
+        default: "77a5533ad9f21b17f836489994e4fbdf8def4417"
 
 permissions:
   contents: read
@@ -48,8 +56,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Mrioosts/UniXNU-fuxi
-          ref: 77a5533ad9f21b17f836489994e4fbdf8def4417
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.upstream_ref }}
           fetch-depth: 0
           path: UniXNU-fuxi
           submodules: recursive
@@ -64,6 +72,7 @@ jobs:
           path: uefi-fuxi
           submodules: recursive
       - name: revert b638503 + 93ffa32 (restore the LaunchServices store wipe)
+        if: ${{ inputs.repo == 'Mrioosts/UniXNU-fuxi' }}
         # b638503 replaced native_ls_store_drop() with a no-op and reworked the staged-apps union
         # patch; 93ffa32 then re-cut the context of fuxi-audio-hal-mount.patch to match that no-op.
         # On the persisted 60 GiB Data volume the LaunchServices database V50 built stays in place
