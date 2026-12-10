@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU-fuxi
-          ref: 8867f992d49d74797aee3398200c484241f41214
+          ref: 77a5533ad9f21b17f836489994e4fbdf8def4417
           path: UniXNU-fuxi
           submodules: recursive
       - uses: actions/checkout@v4
@@ -616,7 +616,7 @@ jobs:
           p = pathlib.Path('board.toml')
           text = p.read_text()
           old = '  "usb=1",\n'
-          new = '  "qcom-usb-debug=1",\n  "qcom-usb-ctl=1",\n'
+          new = '  "qcom-usb-debug=1",\n'
           if old not in text:
               raise SystemExit('Expected "usb=1" in board.toml kernel_args')
           updated = text.replace(old, new, 1)
