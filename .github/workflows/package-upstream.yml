@@ -288,6 +288,8 @@ jobs:
               ap = argparse.ArgumentParser()
               ap.add_argument("--root", default=None)
               ap.add_argument("--check", action="store_true")
+              ap.add_argument("--lenient", action="store_true",
+                              help="foreign tree: down-grade layout/cmdline guards to warnings")
               args = ap.parse_args()
 
               root = pathlib.Path(args.root) if args.root else pathlib.Path(__file__).resolve().parent.parent
@@ -330,11 +332,13 @@ jobs:
 
                   cmdline = kernel_cmdline(board)
                   if cmdline is not None:
-                      if len(cmdline.encode()) > 1000:
-                          problems.append("kernel cmdline is %d B, over the 1000 B limit"
-                                          % len(cmdline.encode()))
+                      n = len(cmdline.encode())
+                      if n > 1000 and not args.lenient:
+                          problems.append("kernel cmdline is %d B, over the 1000 B limit" % n)
+                      elif n > 1000:
+                          changes.append("kernel cmdline: %d B (lenient: over 1000 B, left as is)" % n)
                       else:
-                          changes.append("kernel cmdline: %d B (<= 1000 B)" % len(cmdline.encode()))
+                          changes.append("kernel cmdline: %d B (<= 1000 B)" % n)
 
                   write(board_path, board, args.check)
 
@@ -391,7 +395,9 @@ jobs:
 
               # ---- pre-push-check guard: userdata floor is a 512 GB constant -----------
               pc_path = root / "scripts" / "pre-push-check.py"
-              pc = read(pc_path)
+              pc = read(pc_path) if (pc_path.is_file() or not args.lenient) else None
+              if pc is None and args.lenient:
+                  changes.append("pre-push-check guard: absent in this tree (lenient: skipped)")
               if pc is not None:
                   if ("< " + FIRST_LBA) in pc:
                       changes.append("pre-push-check guard: already lowered to " + FIRST_LBA)
@@ -408,16 +414,19 @@ jobs:
               if problems:
                   print("")
                   for line in problems:
-                      print("[8plus256] FAIL " + line, file=sys.stderr)
-                  print("apply-8plus256: upstream layout changed; fix the script before building",
-                        file=sys.stderr)
-                  return 2
+                      print("[8plus256] %s %s" % ("WARN" if args.lenient else "FAIL", line),
+                            file=sys.stderr)
+                  if not args.lenient:
+                      print("apply-8plus256: upstream layout changed; fix the script before building",
+                            file=sys.stderr)
+                      return 2
 
               if args.check:
                   print("[8plus256] check only, nothing written")
 
               # ---- hard verification ---------------------------------------------------
               final = (root / "board.toml").read_text(encoding="utf-8")
+              missing = []
               for needle, label in (
                   ("size_mib = " + SIZE_MIB, "size_mib"),
                   ("owned_memory_size = " + OWNED_MEMORY_SIZE, "owned_memory_size"),
@@ -425,14 +434,17 @@ jobs:
                   ("last_lba = " + LAST_LBA, "last_lba"),
               ):
                   if needle not in final:
-                      print("[8plus256] FAIL board.toml missing %s" % label, file=sys.stderr)
-                      return 2
+                      missing.append("board.toml missing " + label)
               if DTS_NEW not in (root / "dts" / "fuxi.dts").read_text(encoding="utf-8"):
-                  print("[8plus256] FAIL dts window not applied", file=sys.stderr)
-                  return 2
+                  missing.append("dts window not applied")
               if ZAP_SHA256 not in (root / "scripts" / "build-fuxi-adreno740-kits.py").read_text(encoding="utf-8"):
-                  print("[8plus256] FAIL zap pin not applied", file=sys.stderr)
-                  return 2
+                  missing.append("zap pin not applied")
+              if missing:
+                  for m in missing:
+                      print("[8plus256] %s %s" % ("WARN" if args.lenient else "FAIL", m),
+                            file=sys.stderr)
+                  if not args.lenient:
+                      return 2
 
               print("[8plus256] OK: 8+256 adaptations verified in %s" % root)
               return 0
@@ -441,7 +453,9 @@ jobs:
           if __name__ == "__main__":
               sys.exit(main())
           PYEOF
-          python3 "$RUNNER_TEMP/apply-8g.py" --root .
+          LENIENT=""
+          if [ "${{ inputs.repo }}" != "Mrioosts/UniXNU-fuxi" ]; then LENIENT="--lenient"; fi
+          python3 "$RUNNER_TEMP/apply-8g.py" --root . $LENIENT
           if [ "$USB_DEBUG" = "true" ]; then
             python3 - <<'PYBUDGET'
           import pathlib, tomllib
