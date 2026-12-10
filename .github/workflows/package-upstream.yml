@@ -627,6 +627,30 @@ jobs:
           if len(cmdline) >= 1000:
               raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
           PY
+      - name: disable sheng video hardware decoder
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          python3 - <<'PY'
+          import pathlib, tomllib
+          p = pathlib.Path('board.toml')
+          text = p.read_text()
+          if '  "sheng-video=0",\n' in text:
+              print('sheng-video=0 already present')
+          else:
+              anchor = '  "qcom-usb-debug=1",\n'
+              if anchor not in text:
+                  anchor = '  "vsync=60",\n'
+              if anchor not in text:
+                  raise SystemExit('no kernel_args anchor for sheng-video=0')
+              text = text.replace(anchor, anchor + '  "sheng-video=0",\n', 1)
+              p.write_text(text)
+          board = tomllib.loads(text)
+          cmdline = ' '.join(board['payload']['kernel_args'])
+          print(f'sheng-video=0: kernel_args={len(cmdline)}/1000 B')
+          if len(cmdline) >= 1000:
+              raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1000')
+          PY
       - name: package
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
