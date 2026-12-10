@@ -62,6 +62,17 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
+      - name: restore the LaunchServices store wipe (V52 bisect)
+        # b638503 replaced native_ls_store_drop() with a no-op, so the persisted Data volume keeps the
+        # LaunchServices database that V50 built. With the staged-apps union patch reworked in the same
+        # commit, lsd dies and SpringBoard aborts (sig 6) in a boot loop. Put the wipe back for this run:
+        # the old patch body is fetched from the commit V50 was built from.
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o UniXNU-fuxi/patches/xnu/fuxi-staged-apps-union.patch \
+            https://raw.githubusercontent.com/Mrioosts/UniXNU-fuxi/8867f992d49d74797aee3398200c484241f41214/patches/xnu/fuxi-staged-apps-union.patch
+          wc -l UniXNU-fuxi/patches/xnu/fuxi-staged-apps-union.patch
+          grep -c "native_ls_store_drop" UniXNU-fuxi/patches/xnu/fuxi-staged-apps-union.patch
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
