@@ -50,6 +50,7 @@ jobs:
         with:
           repository: Mrioosts/UniXNU-fuxi
           ref: 77a5533ad9f21b17f836489994e4fbdf8def4417
+          fetch-depth: 0
           path: UniXNU-fuxi
           submodules: recursive
       - uses: actions/checkout@v4
@@ -62,17 +63,19 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
-      - name: restore the LaunchServices store wipe (V52 bisect)
-        # b638503 replaced native_ls_store_drop() with a no-op, so the persisted Data volume keeps the
-        # LaunchServices database that V50 built. With the staged-apps union patch reworked in the same
-        # commit, lsd dies and SpringBoard aborts (sig 6) in a boot loop. Put the wipe back for this run:
-        # the old patch body is fetched from the commit V50 was built from.
+      - name: revert b638503 (restore the LaunchServices store wipe)
+        # b638503 replaced native_ls_store_drop() with a no-op and reworked the staged-apps union
+        # patch. On the persisted 60 GiB Data volume that leaves the LaunchServices database that V50
+        # built in place while the union it describes changed, so lsd dies (sig 9) and SpringBoard
+        # aborts (sig 6) in a loop. git revert rewrites the patch for this tree by itself.
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o UniXNU-fuxi/patches/xnu/fuxi-staged-apps-union.patch \
-            https://raw.githubusercontent.com/Mrioosts/UniXNU-fuxi/8867f992d49d74797aee3398200c484241f41214/patches/xnu/fuxi-staged-apps-union.patch
-          wc -l UniXNU-fuxi/patches/xnu/fuxi-staged-apps-union.patch
-          grep -c "native_ls_store_drop" UniXNU-fuxi/patches/xnu/fuxi-staged-apps-union.patch
+          cd UniXNU-fuxi
+          git config user.email ci@fuxi.local
+          git config user.name fuxi-ci
+          git revert --no-edit b638503
+          git show --stat --oneline HEAD | head -20
+          grep -c "native_ls_store_drop" patches/xnu/fuxi-staged-apps-union.patch
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
