@@ -63,19 +63,36 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
-      - name: revert b638503 (restore the LaunchServices store wipe)
+      - name: revert b638503 + 93ffa32 (restore the LaunchServices store wipe)
         # b638503 replaced native_ls_store_drop() with a no-op and reworked the staged-apps union
-        # patch. On the persisted 60 GiB Data volume that leaves the LaunchServices database that V50
-        # built in place while the union it describes changed, so lsd dies (sig 9) and SpringBoard
-        # aborts (sig 6) in a loop. git revert rewrites the patch for this tree by itself.
+        # patch; 93ffa32 then re-cut the context of fuxi-audio-hal-mount.patch to match that no-op.
+        # On the persisted 60 GiB Data volume the LaunchServices database V50 built stays in place
+        # while the union it describes changed, so lsd dies (sig 9) and SpringBoard aborts (sig 6) in a
+        # loop. Revert both, newest first; only porting.toml conflicts and it is documentation.
         run: |
           set -euo pipefail
           cd UniXNU-fuxi
           git config user.email ci@fuxi.local
           git config user.name fuxi-ci
-          git revert --no-edit b638503
-          git show --stat --oneline HEAD | head -20
-          grep -c "native_ls_store_drop" patches/xnu/fuxi-staged-apps-union.patch
+          set +e
+          git revert --no-edit 93ffa32 b638503
+          while [ -d .git/sequencer ]; do
+            cf=$(git diff --name-only --diff-filter=U)
+            if [ -z "$cf" ]; then echo "revert stopped without conflicts"; git revert --abort; exit 1; fi
+            echo "--- conflicted: $cf"
+            for f in $cf; do
+              case "$f" in
+                porting.toml) git checkout --ours -- "$f" && git add "$f" ;;
+                *) echo "unexpected conflict: $f"; git revert --abort; exit 1 ;;
+              esac
+            done
+            git -c core.editor=true revert --continue --no-edit
+          done
+          set -e
+          git log --oneline -3
+          echo -n "wipe function occurrences in patch: "
+          grep -c "native_ls_store_drop" patches/xnu/fuxi-staged-apps-union.patch || true
+          grep -n "native_ls_store_status" patches/xnu/fuxi-staged-apps-union.patch | head -5
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
