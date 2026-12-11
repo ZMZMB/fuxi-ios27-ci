@@ -1,0 +1,24 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8736,4 +8736,21 @@
+ 		printf("[bluetooth-runtime] library=%d/%d executables=%d/%d\n", bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status);
+ 	}
++	/* fuxi baseband firmware: BBUpdater (BBUEUR25Loader) reads the Mav25 bbfw from /usr/local/standalone/firmware/Baseband/Mav25,
++	 * which the 24A446 rootfs does not carry. The unpacked bbfw is kept on the Data volume only (Apple binary, never in the repo):
++	 * /private/var/ngpu/baseband-fw/standalone/firmware/Baseband/Mav25/{Info.plist, Options.plist, *.mbn, *.elf}. Unioned over
++	 * /usr/local; if the rootfs has no /usr/local, the same tree's standalone/firmware goes over /usr/standalone/firmware. */
++	uint32_t bbfw_modem = 0;
++	if (PE_parse_boot_argn("fuxi-modem", &bbfw_modem, sizeof(bbfw_modem)) && bbfw_modem) {
++		static const char bbfw_source[] = "/private/var/ngpu/baseband-fw", bbfw_point[] = "/usr/local";
++		static const char bbfw_source2[] = "/private/var/ngpu/baseband-fw/standalone/firmware", bbfw_point2[] = "/usr/standalone/firmware";
++		static volatile int bbfw_stage, bbfw_status, bbfw_stage2, bbfw_status2;
++		native_gpu_addon_mount(p, scratch, 0x600, bbfw_source, sizeof(bbfw_source), bbfw_point, sizeof(bbfw_point),
++		    "/usr/local", "/usr/local/standalone/firmware/Baseband/Mav25/Info.plist", &bbfw_stage, &bbfw_status);
++		if (bbfw_stage < 3) {
++			native_gpu_addon_mount(p, scratch, 0x600, bbfw_source2, sizeof(bbfw_source2), bbfw_point2, sizeof(bbfw_point2),
++			    "/usr/standalone/firmware", "/usr/standalone/firmware/Baseband/Mav25/Info.plist", &bbfw_stage2, &bbfw_status2);
++		}
++		printf("[baseband-fw] usr-local=%d/%d standalone=%d/%d\n", bbfw_stage, bbfw_status, bbfw_stage2, bbfw_status2);
++	}
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);

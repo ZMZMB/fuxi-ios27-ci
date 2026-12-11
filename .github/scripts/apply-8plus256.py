@@ -155,10 +155,14 @@ def main():
                 board = board.replace(anchor, anchor + '  "cpufreq-boost-max-c=65",\n', 1)
                 changes.append("kernel_args: + cpufreq-boost-max-c=65")
 
+        # NOTE: we do NOT fail on cmdline over-budget here. The baseband stage
+        # below may add fuxi-modem=1 and, if needed, drop interrupt-masked-debug-
+        # mode=0 to bring the final cmdline back under 1000 B. The authoritative
+        # check happens at the end of the baseband stage.
         cmdline = kernel_cmdline(board)
         if cmdline is not None:
             if len(cmdline.encode()) > 1000:
-                problems.append("kernel cmdline is %d B, over the 1000 B limit"
+                changes.append("kernel cmdline: %d B intermediate (baseband stage may trim)"
                                 % len(cmdline.encode()))
             else:
                 changes.append("kernel cmdline: %d B (<= 1000 B)" % len(cmdline.encode()))
@@ -215,6 +219,72 @@ def main():
                     wd_path.write_bytes(wd2.encode("utf-8"))
         else:
             problems.append("watchdog patch: the policy panic line is not where it was")
+
+    # ---- baseband: mount Mav25 bbfw over /usr/local when fuxi-modem=1 --------
+    # yige baseband-step2-fw-mount.patch ported into the CI tree. Three atomic
+    # actions: drop the kernel patch into patches/xnu/, register it in series,
+    # and add the fuxi-modem=1 boot arg. fuxi-modem=1 is 13 B; the 1000 B
+    # cmdline check above trips if the budget is blown, and when it does we
+    # drop the 29 B "interrupt-masked-debug-mode=0" knob (V60 recipe) as the
+    # sanctioned escape hatch.
+    ci_repo = pathlib.Path(__file__).resolve().parent.parent.parent
+    src_patch = ci_repo / "patches" / "fuxi-baseband-fw-mount.patch"
+    dst_patch = root / "patches" / "xnu" / "fuxi-baseband-fw-mount.patch"
+    series_path = root / "patches" / "xnu" / "series"
+
+    if not src_patch.is_file():
+        problems.append("missing file: %s (CI repo patch not found)" % src_patch)
+    elif not dst_patch.parent.is_dir():
+        problems.append("missing dir: %s (upstream patches/xnu layout changed)" % dst_patch.parent)
+    else:
+        want_bytes = src_patch.read_bytes()
+        if dst_patch.is_file() and dst_patch.read_bytes() == want_bytes:
+            changes.append("baseband patch: already in place")
+        else:
+            changes.append("baseband patch: copied %d B -> %s" % (len(want_bytes), dst_patch))
+            if not args.check:
+                dst_patch.write_bytes(want_bytes)
+
+        series = read(series_path)
+        if series is not None:
+            line = "fuxi-baseband-fw-mount.patch"
+            if line in series.splitlines():
+                changes.append("series: %s already registered" % line)
+            else:
+                stripped = series.rstrip("\n").rstrip("\r")
+                changes.append("series: append %s" % line)
+                write(series_path, stripped + "\n" + line + "\n", args.check)
+
+        board2 = read(board_path)
+        if board2 is not None:
+            if '"fuxi-modem=1"' in board2:
+                changes.append("kernel_args: fuxi-modem=1 already present")
+            else:
+                anchor = '  "interrupt-masked-debug-mode=0",\n'
+                if anchor in board2:
+                    board2 = board2.replace(anchor, anchor + '  "fuxi-modem=1",\n', 1)
+                    changes.append("kernel_args: + fuxi-modem=1 (after interrupt-masked-debug-mode=0)")
+                else:
+                    problems.append('board.toml: kernel_args anchor "interrupt-masked-debug-mode=0" not found')
+                write(board_path, board2, args.check)
+
+            # If the cmdline budget is over after adding fuxi-modem=1, drop the
+            # 29 B "interrupt-masked-debug-mode=0" knob (V60 recipe) and recheck.
+            final_cmdline = kernel_cmdline(board2)
+            if final_cmdline is not None and len(final_cmdline.encode()) > 1000:
+                drop = '  "interrupt-masked-debug-mode=0",\n'
+                if drop in board2:
+                    board2 = board2.replace(drop, "", 1)
+                    new_cmdline = kernel_cmdline(board2)
+                    changes.append("kernel_args: dropped interrupt-masked-debug-mode=0 (-29 B) to fit fuxi-modem=1")
+                    write(board_path, board2, args.check)
+                    final_cmdline = new_cmdline
+                if final_cmdline is not None:
+                    if len(final_cmdline.encode()) > 1000:
+                        problems.append("kernel cmdline still %d B after dropping "
+                                        "interrupt-masked-debug-mode=0" % len(final_cmdline.encode()))
+                    else:
+                        changes.append("kernel cmdline now %d B (<= 1000 B)" % len(final_cmdline.encode()))
 
     # ---- report -------------------------------------------------------------
     for line in changes:
