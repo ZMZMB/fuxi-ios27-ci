@@ -53,6 +53,10 @@ on:
         description: "CPU boost ceiling written to kernel_args (lower = cooler, default 65)"
         type: string
         default: "65"
+      drop_kernel_args:
+        description: "Comma-separated kernel_args to remove (to stay under the 1000 B unixnu limit)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -495,15 +499,29 @@ jobs:
               print('cpufreq-boost-max-c absent, nothing to cap')
           PYCAP
           fi
+          DROP_ARGS='${{ inputs.drop_kernel_args }}' python3 - <<'PYDROP' || true
+          import os, pathlib, re, tomllib
+          drop = [a for a in os.environ.get('DROP_ARGS', '').split(',') if a.strip()]
+          if drop:
+              p = pathlib.Path('board.toml'); t = p.read_text()
+              for a in drop:
+                  a = a.strip()
+                  t2 = re.sub(r'\n\s*"' + re.escape(a) + r'",', '', t)
+                  print(('dropped ' if t2 != t else 'absent  ') + a)
+                  t = t2
+              p.write_text(t)
+              n = len(' '.join(tomllib.loads(p.read_text())['payload']['kernel_args']))
+              print(f'kernel_args after drop: {n} B')
+          PYDROP
           if [ "$USB_DEBUG" = "true" ]; then
             python3 - <<'PYBUDGET'
           import pathlib, tomllib
           p = pathlib.Path('board.toml')
           t = p.read_text()
           n = len(' '.join(tomllib.loads(p.read_text())['payload']['kernel_args']))
-          print(f'usb_debug cmdline budget: {n}/1048 B (cpufreq cap kept)')
-          if n >= 1048:
-              raise SystemExit(f'kernel_args too long: {n} >= 1048')
+          print(f'usb_debug cmdline budget: {n}/1000 B (cpufreq cap kept)')
+          if n >= 1000:
+              raise SystemExit(f'kernel_args too long: {n} >= 1000')
           PYBUDGET
           fi
       - name: fetch and trust bundle
@@ -713,9 +731,9 @@ jobs:
           p.write_text(updated)
           board = tomllib.loads(updated)
           cmdline = ' '.join(board['payload']['kernel_args'])
-          print(f'usb_debug enabled: kernel_args={len(cmdline)}/1048 B')
-          if len(cmdline) >= 1048:
-              raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1048')
+          print(f'usb_debug enabled: kernel_args={len(cmdline)}/1000 B')
+          if len(cmdline) >= 1000:
+              raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
           PY
       - name: disable sheng video hardware decoder
         if: ${{ !inputs.root_image_only }}
@@ -737,9 +755,9 @@ jobs:
               p.write_text(text)
           board = tomllib.loads(text)
           cmdline = ' '.join(board['payload']['kernel_args'])
-          print(f'sheng-video=0: kernel_args={len(cmdline)}/1048 B')
-          if len(cmdline) >= 1048:
-              raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1048')
+          print(f'sheng-video=0: kernel_args={len(cmdline)}/1000 B')
+          if len(cmdline) >= 1000:
+              raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1000')
           PY
       - name: package
         if: ${{ !inputs.root_image_only }}
