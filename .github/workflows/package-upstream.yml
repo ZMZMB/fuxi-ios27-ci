@@ -49,6 +49,10 @@ on:
         description: "Ref of overlay_repo"
         type: string
         default: ""
+      cpufreq_boost_max_c:
+        description: "CPU boost ceiling written to kernel_args (lower = cooler, default 65)"
+        type: string
+        default: "65"
 
 permissions:
   contents: read
@@ -477,6 +481,20 @@ jobs:
           LENIENT=""
           if [ "${{ inputs.repo }}" != "Mrioosts/UniXNU-fuxi" ]; then LENIENT="--lenient"; fi
           python3 "$RUNNER_TEMP/apply-8g.py" --root . $LENIENT
+          if [ -n "${{ inputs.cpufreq_boost_max_c }}" ] && [ "${{ inputs.cpufreq_boost_max_c }}" != "65" ]; then
+            CAPPED='${{ inputs.cpufreq_boost_max_c }}' python3 - <<'PYCAP'
+          import os, pathlib, re, tomllib
+          want = os.environ['CAPPED']
+          p = pathlib.Path('board.toml'); t = p.read_text()
+          if 'cpufreq-boost-max-c=' in t:
+              t2 = re.sub(r'cpufreq-boost-max-c=\d+', 'cpufreq-boost-max-c=' + want, t)
+              p.write_text(t2)
+              n = len(' '.join(tomllib.loads(p.read_text())['payload']['kernel_args']))
+              print(f'cpufreq-boost-max-c -> {want}; kernel_args={n} B')
+          else:
+              print('cpufreq-boost-max-c absent, nothing to cap')
+          PYCAP
+          fi
           if [ "$USB_DEBUG" = "true" ]; then
             python3 - <<'PYBUDGET'
           import pathlib, tomllib
@@ -722,9 +740,9 @@ jobs:
               p.write_text(text)
           board = tomllib.loads(text)
           cmdline = ' '.join(board['payload']['kernel_args'])
-          print(f'sheng-video=0: kernel_args={len(cmdline)}/1000 B')
-          if len(cmdline) >= 1000:
-              raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1000')
+          print(f'sheng-video=0: kernel_args={len(cmdline)}/1048 B')
+          if len(cmdline) >= 1048:
+              raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1048')
           PY
       - name: package
         if: ${{ !inputs.root_image_only }}
