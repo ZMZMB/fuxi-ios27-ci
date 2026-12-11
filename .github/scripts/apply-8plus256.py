@@ -286,6 +286,38 @@ def main():
                     else:
                         changes.append("kernel cmdline now %d B (<= 1000 B)" % len(final_cmdline.encode()))
 
+    # ---- adhoc appbundles: AMFI CS_SIGNED fallback for third-party apps ----
+    # Kerfand/UniXNU-fuxi commit 1bc98e6e (2026-12-11): when mac_vnode_check_
+    # signature rejects a binary under /private/var/containers/Bundle/Application/,
+    # mark it CS_VALID|CS_SIGNED|CS_PLATFORM_BINARY and clear CS_REQUIRE_LV so
+    # App Store / sideloaded apps stop crashing on launch. Also falls back to
+    # csblob_get_entitlements when the OS-entitlements blob is missing.
+    src_adhoc = ci_repo / "patches" / "fuxi-adhoc-appbundles.patch"
+    dst_adhoc = root / "patches" / "xnu" / "fuxi-adhoc-appbundles.patch"
+
+    if not src_adhoc.is_file():
+        problems.append("missing file: %s (CI repo patch not found)" % src_adhoc)
+    elif not dst_adhoc.parent.is_dir():
+        problems.append("missing dir: %s (upstream patches/xnu layout changed)" % dst_adhoc.parent)
+    else:
+        want_bytes = src_adhoc.read_bytes()
+        if dst_adhoc.is_file() and dst_adhoc.read_bytes() == want_bytes:
+            changes.append("adhoc-appbundles patch: already in place")
+        else:
+            changes.append("adhoc-appbundles patch: copied %d B -> %s" % (len(want_bytes), dst_adhoc))
+            if not args.check:
+                dst_adhoc.write_bytes(want_bytes)
+
+        series = read(series_path)
+        if series is not None:
+            line = "fuxi-adhoc-appbundles.patch"
+            if line in series.splitlines():
+                changes.append("series: %s already registered" % line)
+            else:
+                stripped = series.rstrip("\n").rstrip("\r")
+                changes.append("series: append %s" % line)
+                write(series_path, stripped + "\n" + line + "\n", args.check)
+
     # ---- report -------------------------------------------------------------
     for line in changes:
         print("[8plus256] " + line)
