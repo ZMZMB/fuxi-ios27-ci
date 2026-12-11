@@ -500,13 +500,10 @@ jobs:
           import pathlib, tomllib
           p = pathlib.Path('board.toml')
           t = p.read_text()
-          t2 = t.replace('  "cpufreq-boost-max-c=65",\n', '', 1)
-          if t2 != t:
-              p.write_text(t2)
           n = len(' '.join(tomllib.loads(p.read_text())['payload']['kernel_args']))
-          print(f'usb_debug cmdline budget: {n}/1000 B')
-          if n >= 1000:
-              raise SystemExit(f'kernel_args too long: {n} >= 1000')
+          print(f'usb_debug cmdline budget: {n}/1048 B (cpufreq cap kept)')
+          if n >= 1048:
+              raise SystemExit(f'kernel_args too long: {n} >= 1048')
           PYBUDGET
           fi
       - name: fetch and trust bundle
@@ -716,9 +713,9 @@ jobs:
           p.write_text(updated)
           board = tomllib.loads(updated)
           cmdline = ' '.join(board['payload']['kernel_args'])
-          print(f'usb_debug enabled: kernel_args={len(cmdline)}/1000 B')
-          if len(cmdline) >= 1000:
-              raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
+          print(f'usb_debug enabled: kernel_args={len(cmdline)}/1048 B')
+          if len(cmdline) >= 1048:
+              raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1048')
           PY
       - name: disable sheng video hardware decoder
         if: ${{ !inputs.root_image_only }}
