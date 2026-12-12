@@ -738,6 +738,28 @@ jobs:
           if len(cmdline) >= 1000:
               raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
           PY
+      - name: enable native Apple USB device mode
+        if: ${{ !inputs.usb_debug && !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          python3 - <<'PY'
+          import pathlib, tomllib
+          p = pathlib.Path('board.toml')
+          text = p.read_text()
+          if '  "usb=1",\n' in text:
+              print('usb=1 already present')
+          elif '  "qcom-usb-debug=1",\n' in text:
+              old = '  "qcom-usb-debug=1",\n'
+              new = '  "usb=1",\n'
+              text = text.replace(old, new, 1)
+              p.write_text(text)
+              print('Switched qcom-usb-debug=1 -> usb=1')
+          else:
+              raise SystemExit('Neither usb=1 nor qcom-usb-debug=1 found in board.toml')
+          board = tomllib.loads(text)
+          cmdline = ' '.join(board['payload']['kernel_args'])
+          print(f'native USB device mode: kernel_args={len(cmdline)}/1000 B')
+          PY
       - name: disable sheng video hardware decoder
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
