@@ -649,15 +649,15 @@ jobs:
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
             --wifi \
-            --audio \
+          
             --bluetooth \
-            --appsync \
+          
             --appleid \
             --os "${{ inputs.os }}" \
             --os-launchd-plist "$assets/os-launchd.plist" \
-            --os-bluetoothd "$assets/bluetoothd" \
-            --os-bt-audio-plugin "$assets/BTAudioHALPlugin.driver" \
-            --os-appsync-root "$assets/appsync" \
+          
+          
+          
             "${extra[@]}"
       - name: check rust metal bridge output
         id: bridge-output
