@@ -767,7 +767,11 @@ jobs:
           else:
               anchor = '  "qcom-usb-debug=1",\n'
               if anchor not in text:
+                  anchor = '  "usb=1",\n'
+              if anchor not in text:
                   anchor = '  "vsync=60",\n'
+              if anchor not in text:
+                  anchor = '  "vsync=120",\n'
               if anchor not in text:
                   raise SystemExit('no kernel_args anchor for sheng-video=0')
               text = text.replace(anchor, anchor + '  "sheng-video=0",\n', 1)
