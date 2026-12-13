@@ -84,8 +84,9 @@ jobs:
     # UniXNU-fuxi tree". These env vars are the push-safe defaults; a manual
     # workflow_dispatch can still override them through the inputs.
     env:
-      REPO: ${{ inputs.repo || 'Kerfand/UniXNU-fuxi' }}
-      REF: ${{ inputs.upstream_ref || '10ac8863534227e9ab725c59d7ab687f9eeaeae4' }}
+      REPO: ${{ inputs.repo || 'Mrioosts/UniXNU-fuxi' }}
+      REF: ${{ inputs.upstream_ref || '77a5533ad9f21b17f836489994e4fbdf8def4417' }}
+      KERFAND_REF: ${{ inputs.kerfand_ref || '91523e38df' }}
       USB_DEBUG: ${{ inputs.usb_debug == '' && 'false' || inputs.usb_debug }}
       VPU_HW: ${{ inputs.vpu_hw_decode == '' && 'true' || inputs.vpu_hw_decode }}
       RELAY: ${{ inputs.absinthe_relay || '192.168.43.116:16969' }}
@@ -184,6 +185,71 @@ jobs:
                   else:
                       print(f'{p}: gpu-dcvs=1 anchor not found; log-wifi=1 NOT injected')
           PY
+      - name: overlay Kerfand fixes onto Mrioosts base
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        env:
+          KERFAND_REF: ${{ env.KERFAND_REF }}
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/Kerfand/UniXNU-fuxi/${KERFAND_REF}"
+          # Files from Kerfand fix commits:
+          #   9027d98ca4  VPU/B站视频黑屏
+          #   edb3f54bce  GPU DCVS/帧率/cpu空转
+          #   f08670034f  coreservicesd/天气/apns
+          #   91523e38df  四摄相机
+          files=(
+            # VPU / B站黑屏
+            package/VideoProbe.cpp
+            drivers/QcomIris/kernel/VtHost.cpp
+            # GPU DCVS / 帧率 / cpu空转
+            package/BootProcessProbe.c
+            package/BootUsbDebugGlue.c
+            package/BootWatchdogPolicy.c
+            package/CpuFreqProbe.cpp
+            package/FuxiBacklight.cpp
+            package/FuxiGLProbe.m
+            package/FuxiHwdt.inc.c
+            package/FuxiSensorProbe.cpp
+            package/FuxiTouchProbe.cpp
+            package/FuxiWebProbe.m
+            package/GpuPowerProbe.cpp
+            package/HidInputProbe.cpp
+            package/LegacyDisplayProbe.cpp
+            package/fuxi-logdump.m
+            scripts/build-fuxi-usb-debug.py
+            # coreservicesd / 天气 / apns
+            package/FuxiAppleID.mm
+            scripts/build-fuxi-gpu-addon.py
+            # 四摄相机
+            package/AudioProbe.cpp
+            package/FuxiCamSensorProbe.cpp
+            scripts/build-fuxi-touch-hid-27.py
+          )
+          for f in "${files[@]}"; do
+            url="$base/$f"
+            code=$(curl -s -o /tmp/ov.tmp -w '%{http_code}' "$url")
+            if [ "$code" = "200" ]; then
+              mkdir -p "$(dirname "$f")"
+              cp /tmp/ov.tmp "$f"
+              echo "overlay: $f ($(wc -c < "$f") bytes)"
+            else
+              echo "overlay: $f <- $url HTTP $code (skipped)"
+            fi
+          done
+          # New patches introduced by edb3f54bce; append to series if missing.
+          for p in fuxi-bindfs-vol-uuid.patch fuxi-interrupt-masked-off.patch fuxi-webprobe-r258.patch; do
+            url="$base/patches/xnu/$p"
+            code=$(curl -s -o "/tmp/$p" -w '%{http_code}' "$url")
+            if [ "$code" = "200" ]; then
+              cp "/tmp/$p" "patches/xnu/$p"
+              echo "overlay: patches/xnu/$p ($(wc -c < patches/xnu/$p) bytes)"
+              grep -q "^$p$" patches/xnu/series || echo "$p" >> patches/xnu/series
+              echo "series: + $p"
+            else
+              echo "overlay: patches/xnu/$p <- $url HTTP $code (skipped)"
+            fi
+          done
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
