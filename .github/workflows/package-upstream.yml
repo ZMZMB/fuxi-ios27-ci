@@ -687,15 +687,14 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
+          # Kerfand HEAD's build-fuxi-gpu-addon.py dropped the Mrioosts-only flags
+          # (--audio/--bluetooth/--appsync/--appleid/--absinthe-relay/--os-bluetoothd/
+          # --os-bt-audio-plugin/--os-appsync-root). AppSync/audio/bluetooth are now
+          # bundled in-tree; passing the old flags makes argparse exit 2. Keep only
+          # the flags the current script actually defines.
           extra=()
           if [ "${{ inputs.root_image }}" = "true" ]; then
             extra+=(--keep-dmg)
-          fi
-          if [ -n "$RELAY" ]; then
-            extra+=(--absinthe-relay "$RELAY")
-          fi
-          if [ -f "$RUNNER_TEMP/fuxi-fpengine" ] && [ -d "$RUNNER_TEMP/fp-engines" ]; then
-            extra+=(--fpengine-bin "$RUNNER_TEMP/fuxi-fpengine" --fp-engines-dir "$RUNNER_TEMP/fp-engines")
           fi
           assets="../UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/os-assets"
           python3 scripts/build-fuxi-gpu-addon.py \
@@ -705,15 +704,8 @@ jobs:
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
             --wifi \
-            --audio \
-            --bluetooth \
-            --appsync \
-            --appleid \
             --os "${{ env.OS_PROFILE }}" \
             --os-launchd-plist "$assets/os-launchd.plist" \
-            --os-bluetoothd "$assets/bluetoothd" \
-            --os-bt-audio-plugin "$assets/BTAudioHALPlugin.driver" \
-            --os-appsync-root "$assets/appsync" \
             "${extra[@]}"
       - name: check rust metal bridge output
         id: bridge-output
