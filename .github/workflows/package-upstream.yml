@@ -76,11 +76,25 @@ jobs:
   package:
     runs-on: macos-26
     timeout-minutes: 360
+    # CRITICAL: on a push trigger (our only trigger, since the token lacks
+    # workflow_dispatch permission) the `inputs` context is EMPTY - every
+    # inputs.* resolves to '', NOT the input's `default:`. The checkout below
+    # would then default-checkout THIS repo (ZMZMB/fuxi-ios27-ci) instead of
+    # Kerfand, and the whole 8+256 step fails with "does not look like a
+    # UniXNU-fuxi tree". These env vars are the push-safe defaults; a manual
+    # workflow_dispatch can still override them through the inputs.
+    env:
+      REPO: ${{ inputs.repo || 'Kerfand/UniXNU-fuxi' }}
+      REF: ${{ inputs.upstream_ref || '10ac8863534227e9ab725c59d7ab687f9eeaeae4' }}
+      USB_DEBUG: ${{ inputs.usb_debug == '' && 'true' || inputs.usb_debug }}
+      VPU_HW: ${{ inputs.vpu_hw_decode == '' && 'true' || inputs.vpu_hw_decode }}
+      RELAY: ${{ inputs.absinthe_relay || '192.168.43.116:16969' }}
+      OS_PROFILE: ${{ inputs.os || 'ios-27.0.1-24A446-v57ap' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.repo }}
-          ref: ${{ inputs.upstream_ref }}
+          repository: ${{ env.REPO }}
+          ref: ${{ env.REF }}
           fetch-depth: 0
           path: UniXNU-fuxi
           submodules: recursive
@@ -233,7 +247,7 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         env:
-          USB_DEBUG: ${{ inputs.usb_debug }}
+          USB_DEBUG: ${{ env.USB_DEBUG }}
         run: |
           cat > "$RUNNER_TEMP/apply-8g.py" <<'PYEOF'
           #!/usr/bin/env python3
@@ -528,7 +542,7 @@ jobs:
               sys.exit(main())
           PYEOF
           LENIENT=""
-          if [ "${{ inputs.repo }}" != "Mrioosts/UniXNU-fuxi" ]; then LENIENT="--lenient"; fi
+          if [ "$REPO" != "Mrioosts/UniXNU-fuxi" ]; then LENIENT="--lenient"; fi
           python3 "$RUNNER_TEMP/apply-8g.py" --root . $LENIENT
           if [ -n "${{ inputs.cpufreq_boost_max_c }}" ] && [ "${{ inputs.cpufreq_boost_max_c }}" != "65" ]; then
             CAPPED='${{ inputs.cpufreq_boost_max_c }}' python3 - <<'PYCAP'
@@ -572,11 +586,11 @@ jobs:
       - name: fetch and trust bundle
         working-directory: UniXNU-fuxi
         run: |
-          python3 ../UniXNU/unixnu fetch -D . --os "${{ inputs.os }}" > "$RUNNER_TEMP/fetch.txt" 2>&1 \
+          python3 ../UniXNU/unixnu fetch -D . --os "${{ env.OS_PROFILE }}" > "$RUNNER_TEMP/fetch.txt" 2>&1 \
             || { tail -40 "$RUNNER_TEMP/fetch.txt"; exit 1; }
           if [ "${{ inputs.root_image_only }}" != "true" ]; then
-            static=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ inputs.os }}" -D . StaticTrustCache | tail -n 1)
-            systemos=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ inputs.os }}" -D . "Cryptex1,SystemTrustCache" | tail -n 1)
+            static=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ env.OS_PROFILE }}" -D . StaticTrustCache | tail -n 1)
+            systemos=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ env.OS_PROFILE }}" -D . "Cryptex1,SystemTrustCache" | tail -n 1)
             python3 ../UniXNU/scripts/bundle-ipsw-trust.py "$RUNNER_TEMP/apple-trust.bundle" "$static" "$systemos"
           fi
       - name: restore rust metal bridge cache
@@ -630,8 +644,8 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         uses: actions/cache@v4
         with:
-          path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/os-assets
-          key: fuxi-os-assets-${{ inputs.os }}-v2
+          path: UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/os-assets
+          key: fuxi-os-assets-${{ env.OS_PROFILE }}-v2
       - name: check CoreADI fp-engines config
         id: fp-engines-check
         if: ${{ !inputs.root_image_only }}
@@ -677,13 +691,13 @@ jobs:
           if [ "${{ inputs.root_image }}" = "true" ]; then
             extra+=(--keep-dmg)
           fi
-          if [ -n "${{ inputs.absinthe_relay }}" ]; then
-            extra+=(--absinthe-relay "${{ inputs.absinthe_relay }}")
+          if [ -n "$RELAY" ]; then
+            extra+=(--absinthe-relay "$RELAY")
           fi
           if [ -f "$RUNNER_TEMP/fuxi-fpengine" ] && [ -d "$RUNNER_TEMP/fp-engines" ]; then
             extra+=(--fpengine-bin "$RUNNER_TEMP/fuxi-fpengine" --fp-engines-dir "$RUNNER_TEMP/fp-engines")
           fi
-          assets="../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/os-assets"
+          assets="../UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/os-assets"
           python3 scripts/build-fuxi-gpu-addon.py \
             --unixnu ../UniXNU \
             --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
@@ -695,7 +709,7 @@ jobs:
             --bluetooth \
             --appsync \
             --appleid \
-            --os "${{ inputs.os }}" \
+            --os "${{ env.OS_PROFILE }}" \
             --os-launchd-plist "$assets/os-launchd.plist" \
             --os-bluetoothd "$assets/bluetoothd" \
             --os-bt-audio-plugin "$assets/BTAudioHALPlugin.driver" \
@@ -725,7 +739,7 @@ jobs:
             extra+=(--build-tables --keep-dmg)
           fi
           python3 scripts/prepare-fuxi-root-policies.py \
-            --os "${{ inputs.os }}" \
+            --os "${{ env.OS_PROFILE }}" \
             --raw-dir "$RUNNER_TEMP/fuxi-raw" \
             --update-profile \
             "${extra[@]}"
@@ -734,8 +748,8 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         uses: actions/cache/restore@v4
         with:
-          path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
-          key: fuxi-data-seed-${{ inputs.os }}-60gib-v1
+          path: UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/fuxi-root/fuxi-data.dbr
+          key: fuxi-data-seed-${{ env.OS_PROFILE }}-60gib-v1
       - name: data seed
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
@@ -744,9 +758,9 @@ jobs:
           if [ "${{ inputs.root_image }}" = "true" ]; then
             extra+=(--keep-dmg)
           fi
-          data_dir="../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root"
+          data_dir="../UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/fuxi-root"
           python3 scripts/prepare-fuxi-data-seed.py \
-            --os "${{ inputs.os }}" \
+            --os "${{ env.OS_PROFILE }}" \
             --output "$data_dir/fuxi-data.dbr" \
             --report "$data_dir/fuxi-data.json" \
             --gib 60 \
@@ -758,10 +772,10 @@ jobs:
         if: ${{ !inputs.root_image_only && steps.data-seed-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
+          path: UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/fuxi-root/fuxi-data.dbr
           key: ${{ steps.data-seed-cache.outputs.cache-primary-key }}
       - name: enable usb debug serial mode
-        if: ${{ inputs.usb_debug && !inputs.root_image_only }}
+        if: ${{ env.USB_DEBUG == 'true' && !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
           python3 - <<'PY'
@@ -785,7 +799,7 @@ jobs:
               raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
           PY
       - name: enable native Apple USB device mode
-        if: ${{ !inputs.usb_debug && !inputs.root_image_only }}
+        if: ${{ env.USB_DEBUG != 'true' && !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
           python3 - <<'PY'
@@ -807,7 +821,7 @@ jobs:
           print(f'native USB device mode: kernel_args={len(cmdline)}/1000 B')
           PY
       - name: disable sheng video hardware decoder
-        if: ${{ !inputs.root_image_only && !inputs.vpu_hw_decode }}
+        if: ${{ !inputs.root_image_only && env.VPU_HW != 'true' }}
         working-directory: UniXNU-fuxi
         run: |
           python3 - <<'PY'
@@ -842,12 +856,12 @@ jobs:
           FUXI_A740_ZAP_MBN: ${{ runner.temp }}/fuxi-gpu/a740_zap.mbn
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi-fuxi \
+          scripts/package.sh --os "${{ env.OS_PROFILE }}" --uefi ../uefi-fuxi \
             --edk2 ../uefi-fuxi/Mu_Basecore \
             --owner-trust-cache "$RUNNER_TEMP/owner-trust.bundle" \
             --gpu-addon "$RUNNER_TEMP/gpuaddon.bin" \
-            --data-ramdisk "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr"
-          cp "$RUNNER_TEMP/gpuaddon.json" "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/gpuaddon.json"
+            --data-ramdisk "../UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/fuxi-root/fuxi-data.dbr"
+          cp "$RUNNER_TEMP/gpuaddon.json" "../UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/gpuaddon.json"
       - name: root image
         if: ${{ inputs.root_image || inputs.root_image_only }}
         working-directory: UniXNU-fuxi
@@ -858,7 +872,7 @@ jobs:
             objects+=(--object "$(basename "$table")=$table")
           done
           [ ${#objects[@]} -gt 0 ] || { echo 'no root tables found'; exit 1; }
-          python3 ../UniXNU/unixnu build userdata -D . --os "${{ inputs.os }}" "${objects[@]}"
+          python3 ../UniXNU/unixnu build userdata -D . --os "${{ env.OS_PROFILE }}" "${objects[@]}"
           # Free decrypted DMGs before converting raw root image to Android sparse format.
           rm -f ../UniXNU/out/ipsw/*/*.dmg ../UniXNU/out/ipsw/*/*.dmg.aea
           image=$(ls ../UniXNU/out/fuxi/*/*/userdata/userdata-root.img)
@@ -868,7 +882,7 @@ jobs:
         if: ${{ inputs.root_image || inputs.root_image_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: userdata-${{ inputs.os }}
+          name: userdata-${{ env.OS_PROFILE }}
           retention-days: 7
           if-no-files-found: error
           path: |
@@ -878,7 +892,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-${{ inputs.os }}
+          name: logs-${{ env.OS_PROFILE }}
           retention-days: 7
           if-no-files-found: ignore
           path: |
@@ -890,7 +904,7 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: images-${{ inputs.os }}${{ inputs.usb_debug && '-usb-debug' || '' }}
+          name: images-${{ env.OS_PROFILE }}${{ env.USB_DEBUG == 'true' && '-usb-debug' || '' }}
           retention-days: 7
           if-no-files-found: error
           path: |
