@@ -157,6 +157,16 @@ jobs:
             curl -fsSL -o "$f" "$base/$f"
             echo "$f <- Mrioosts@bf7bca5266 ($(wc -l < "$f") lines)"
           done
+      - name: apply Mrioosts gpu addon and thermal fixes (760e54d)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/Mrioosts/UniXNU-fuxi/bf7bca5266"
+          for f in scripts/build-fuxi-gpu-addon.py package/CpuFreqProbe.cpp package/ThermalLevel.h package/ThermalPolicy.h; do
+            curl -fsSL -o "$f" "$base/$f"
+            echo "$f <- Mrioosts@bf7bca5266 ($(wc -l < "$f") lines)"
+          done
       - name: wifi frame logging (log-wifi=1)
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
