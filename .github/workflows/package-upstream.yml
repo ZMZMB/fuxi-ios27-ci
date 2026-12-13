@@ -683,16 +683,25 @@ jobs:
           python3 scripts/build-fuxi-fpengine.py \
             --cache-dir .cache/unicorn-ios \
             --output "$RUNNER_TEMP/fuxi-fpengine"
+      - name: restore wifi userspace (upstream dropped both files)
+        # Kerfand HEAD's build-fuxi-gpu-addon.py still invokes
+        # scripts/build-wifi-userspace.py when --wifi is set, but the tree no longer
+        # contains that script nor firmware/wcn7850/manifest.json. Both are present in
+        # Mrioosts/UniXNU-fuxi, so fetch them from there before the gpu-addon step.
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          mkdir -p scripts firmware/wcn7850
+          for f in scripts/build-wifi-userspace.py firmware/wcn7850/manifest.json; do
+            if [ -f "$f" ]; then echo "already present: $f"; continue; fi
+            code=$(curl -fsSL -o "$f" -w '%{http_code}' "https://raw.githubusercontent.com/Mrioosts/UniXNU-fuxi/main/$f")
+            echo "fetched $f (HTTP $code, $(wc -c < "$f") bytes)"
+          done
       - name: gpu addon and owner trust
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
-          # Kerfand HEAD's gpu-addon script calls scripts/build-wifi-userspace.py when
-          # --wifi is set, but that file was dropped from the tree (only
-          # build-ath12k-wifi.py remains, with an incompatible interface). Until upstream
-          # reconciles this, ship the addon WITHOUT --wifi so the build can complete; the
-          # board still builds the ath12k kernel module, only the userspace wpa bundle is
-          # missing for now.
           extra=()
           if [ "${{ inputs.root_image }}" = "true" ]; then
             extra+=(--keep-dmg)
@@ -704,6 +713,9 @@ jobs:
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
+            --wifi \
+            --os "${{ env.OS_PROFILE }}" \
+            --os-launchd-plist "$assets/os-launchd.plist" \
             "${extra[@]}"
       - name: check rust metal bridge output
         id: bridge-output
