@@ -148,14 +148,27 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          p = 'board.toml'
-          s = open(p).read()
-          if 'log-wifi=1' not in s and 'gpu-dcvs=1' in s:
-              s = s.replace('gpu-dcvs=1', 'log-wifi=1')
-              open(p, 'w').write(s)
-              print('board.toml: gpu-dcvs=1 -> log-wifi=1')
+          import os, glob
+          # board.toml may live at repo root or be nested; find it, else skip.
+          candidates = ['board.toml'] + glob.glob('**/board.toml', recursive=True)
+          candidates = [c for c in candidates if os.path.isfile(c)]
+          if not candidates:
+              print('board.toml not found; skipping log-wifi injection')
           else:
-              print('board.toml: no change')
+              p = candidates[0]
+              s = open(p).read()
+              if 'log-wifi=1' in s:
+                  print(f'{p}: log-wifi=1 already present')
+              else:
+                  # Preserve gpu-dcvs=1 (V73's GPU fix must NOT be disabled) and append
+                  # log-wifi=1 right after it so we still get wifi serial frames.
+                  anchor = '  "gpu-dcvs=1",\n'
+                  if anchor in s:
+                      s = s.replace(anchor, anchor + '  "log-wifi=1",\n', 1)
+                      open(p, 'w').write(s)
+                      print(f'{p}: + log-wifi=1 (gpu-dcvs=1 kept)')
+                  else:
+                      print(f'{p}: gpu-dcvs=1 anchor not found; log-wifi=1 NOT injected')
           PY
       - name: tools
         run: |
@@ -357,16 +370,19 @@ jobs:
               if board is not None:
                   board = sub_line(board, r"(?m)^\s*size_mib\s*=\s*\d+\s*$",
                                    "size_mib = " + SIZE_MIB, "board.toml size_mib", args.check)
-                  board = sub_line(board, r"(?m)^\s*owned_memory_size\s*=\s*0x[0-9A-Fa-f]+\s*$",
-                                   "owned_memory_size = " + OWNED_MEMORY_SIZE,
-                                   "board.toml owned_memory_size", args.check)
-                  # 8+256: the upstream tail window (87630592..124331002) is carved for a 512 GB
-                  # unit; on a 256 GB phone those LBAs run past the end of LUN 0, so every write
-                  # to Data fails with 'device is not ready' and SpringBoard never comes up.
-                  board = sub_line(board, r"(?m)^first_lba\s*=\s*\d+\s*$",
-                                   "first_lba = " + FIRST_LBA, "board.toml first_lba", args.check)
-                  board = sub_line(board, r"(?m)^last_lba\s*=\s*\d+\s*$",
-                                   "last_lba = " + LAST_LBA, "board.toml last_lba", args.check)
+                  if not args.lenient:
+                      board = sub_line(board, r"(?m)^\s*owned_memory_size\s*=\s*0x[0-9A-Fa-f]+\s*$",
+                                       "owned_memory_size = " + OWNED_MEMORY_SIZE,
+                                       "board.toml owned_memory_size", args.check)
+                      # 8+256: the upstream tail window (87630592..124331002) is carved for a 512 GB
+                      # unit; on a 256 GB phone those LBAs run past the end of LUN 0, so every write
+                      # to Data fails with 'device is not ready' and SpringBoard never comes up.
+                      board = sub_line(board, r"(?m)^first_lba\s*=\s*\d+\s*$",
+                                       "first_lba = " + FIRST_LBA, "board.toml first_lba", args.check)
+                      board = sub_line(board, r"(?m)^last_lba\s*=\s*\d+\s*$",
+                                       "last_lba = " + LAST_LBA, "board.toml last_lba", args.check)
+                  else:
+                      changes.append("board.toml memory/userdata: foreign tree, keep upstream values")
 
                   # ---- kernel_args: cpufreq boost ceiling, 22 B of the 33 B left ---------
                   # Driver default is 75 (cpufreq-boost-max-c); 65 trades a little peak
@@ -754,11 +770,15 @@ jobs:
           text = p.read_text()
           old = '  "usb=1",\n'
           new = '  "qcom-usb-debug=1",\n'
-          if old not in text:
-              raise SystemExit('Expected "usb=1" in board.toml kernel_args')
-          updated = text.replace(old, new, 1)
-          p.write_text(updated)
-          board = tomllib.loads(updated)
+          if new in text:
+              print('qcom-usb-debug=1 already present (upstream ships native usb-debug mode)')
+          elif old in text:
+              text = text.replace(old, new, 1)
+              p.write_text(text)
+              print('usb=1 -> qcom-usb-debug=1')
+          else:
+              raise SystemExit('neither usb=1 nor qcom-usb-debug=1 found in board.toml kernel_args')
+          board = tomllib.loads(text)
           cmdline = ' '.join(board['payload']['kernel_args'])
           print(f'usb_debug enabled: kernel_args={len(cmdline)}/1000 B')
           if len(cmdline) >= 1000:
