@@ -86,7 +86,7 @@ jobs:
     env:
       REPO: ${{ inputs.repo || 'Kerfand/UniXNU-fuxi' }}
       REF: ${{ inputs.upstream_ref || '10ac8863534227e9ab725c59d7ab687f9eeaeae4' }}
-      USB_DEBUG: ${{ inputs.usb_debug == '' && 'true' || inputs.usb_debug }}
+      USB_DEBUG: ${{ inputs.usb_debug == '' && 'false' || inputs.usb_debug }}
       VPU_HW: ${{ inputs.vpu_hw_decode == '' && 'true' || inputs.vpu_hw_decode }}
       RELAY: ${{ inputs.absinthe_relay || '192.168.43.116:16969' }}
       OS_PROFILE: ${{ inputs.os || 'ios-27.0.1-24A446-v57ap' }}
