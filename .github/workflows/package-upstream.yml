@@ -458,28 +458,34 @@ jobs:
               # ---- watchdog: a failed launch policy must not panic --------------------
               # Upstream panics in kern_exec.c (that is v30's black screen at 9374);
               # V14 printed and continued. Same one-line change, applied to the XNU patch.
-              wd_path = root / "patches" / "xnu" / "fuxi-watchdog-policy.patch"
-              if not wd_path.is_file():
-                  problems.append("missing file: %s" % wd_path)
+              # V73: SKIP this rewrite on the Kerfand tree - its fuxi-watchdog-policy.patch
+              # still references _sheng_boot_watchdog_policy via the panic form; rewriting
+              # it to printf breaks the XNU link (undefined symbol). Keep upstream patch.
+              if args.lenient:
+                  changes.append("watchdog patch: kept upstream (lenient, no panic->printf rewrite)")
               else:
-                  # byte-faithful: this file is CRLF and must stay CRLF for patch(1)
-                  wd = wd_path.read_bytes().decode("utf-8")
-                  nl = "\r\n" if "\r\n" in wd else "\n"
-                  if "fuxi launch policy failed" in wd:
-                      changes.append("watchdog patch: already non-fatal")
-                  elif (" " + WATCHDOG_PANIC) in wd:
-                      wd2 = wd.replace(" " + WATCHDOG_PANIC,
-                                       "-" + WATCHDOG_PANIC + nl + "+" + WATCHDOG_PRINTF, 1)
-                      if hunk_body_counts(wd2) != hunk_body_counts(wd):
-                          problems.append("watchdog patch rewrite changed hunk geometry: %s -> %s"
-                                          % (hunk_body_counts(wd), hunk_body_counts(wd2)))
-                      else:
-                          changes.append("watchdog patch: panic -> printf (continuing), geometry %s unchanged"
-                                         % (hunk_body_counts(wd2),))
-                          if not args.check:
-                              wd_path.write_bytes(wd2.encode("utf-8"))
+                  wd_path = root / "patches" / "xnu" / "fuxi-watchdog-policy.patch"
+                  if not wd_path.is_file():
+                      problems.append("missing file: %s" % wd_path)
                   else:
-                      problems.append("watchdog patch: the policy panic line is not where it was")
+                      # byte-faithful: this file is CRLF and must stay CRLF for patch(1)
+                      wd = wd_path.read_bytes().decode("utf-8")
+                      nl = "\r\n" if "\r\n" in wd else "\n"
+                      if "fuxi launch policy failed" in wd:
+                          changes.append("watchdog patch: already non-fatal")
+                      elif (" " + WATCHDOG_PANIC) in wd:
+                          wd2 = wd.replace(" " + WATCHDOG_PANIC,
+                                           "-" + WATCHDOG_PANIC + nl + "+" + WATCHDOG_PRINTF, 1)
+                          if hunk_body_counts(wd2) != hunk_body_counts(wd):
+                              problems.append("watchdog patch rewrite changed hunk geometry: %s -> %s"
+                                              % (hunk_body_counts(wd), hunk_body_counts(wd2)))
+                          else:
+                              changes.append("watchdog patch: panic -> printf (continuing), geometry %s unchanged"
+                                             % (hunk_body_counts(wd2),))
+                              if not args.check:
+                                  wd_path.write_bytes(wd2.encode("utf-8"))
+                      else:
+                          problems.append("watchdog patch: the policy panic line is not where it was")
 
               # ---- pre-push-check guard: userdata floor is a 512 GB constant -----------
               pc_path = root / "scripts" / "pre-push-check.py"
