@@ -157,6 +157,21 @@ jobs:
             curl -fsSL -o "$f" "$base/$f"
             echo "$f <- Mrioosts@bf7bca5266 ($(wc -l < "$f") lines)"
           done
+      - name: wifi frame logging (log-wifi=1)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          p = 'board.toml'
+          s = open(p).read()
+          if 'log-wifi=1' not in s and 'gpu-dcvs=1' in s:
+              s = s.replace('gpu-dcvs=1', 'log-wifi=1')
+              open(p, 'w').write(s)
+              print('board.toml: gpu-dcvs=1 -> log-wifi=1')
+          else:
+              print('board.toml: no change')
+          PY
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
