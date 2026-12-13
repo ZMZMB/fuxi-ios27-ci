@@ -147,6 +147,16 @@ jobs:
           curl -fsSL -o package/VideoProbe.cpp \
             https://raw.githubusercontent.com/Kerfand/UniXNU-fuxi/9027d98ca4/package/VideoProbe.cpp
           echo "VideoProbe.cpp <- Kerfand@9027d98ca4 ($(wc -l < package/VideoProbe.cpp) lines)"
+      - name: apply Mrioosts camera pipeline fixes (bf7bca5)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/Mrioosts/UniXNU-fuxi/bf7bca5266"
+          for f in camera/FuxiIspCapture.m camera/FuxiCameraFill.h patches/xnu/fuxi-adreno-sandbox.patch; do
+            curl -fsSL -o "$f" "$base/$f"
+            echo "$f <- Mrioosts@bf7bca5266 ($(wc -l < "$f") lines)"
+          done
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
