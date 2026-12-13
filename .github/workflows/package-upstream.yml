@@ -57,6 +57,10 @@ on:
         description: "Comma-separated kernel_args to remove (to stay under the 1000 B unixnu limit)"
         type: string
         default: ""
+      vpu_hw_decode:
+        description: "Enable Iris VPU hardware video decoder via Kerfand 9027d98 fix; when true, sheng-video=0 is NOT injected (default OFF keeps known-good behavior)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -131,6 +135,18 @@ jobs:
             cp /tmp/ov.tmp "$f"
             echo "overlay: $f <- $url ($(wc -c < "$f") bytes)"
           done
+      - name: apply Kerfand VPU hardware decoder fix (9027d98)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          # Kerfand/UniXNU-fuxi @ 9027d98ca4: "Fix Iris VPU hardware decoder bring-up:
+          # WC-safe firmware copy into the carveout". Base VideoProbe.cpp in
+          # Mrioosts/UniXNU-fuxi is byte-identical to Kerfand's pre-fix version, so
+          # overwriting with the pinned fixed file is a clean, reproducible apply.
+          curl -fsSL -o package/VideoProbe.cpp \
+            https://raw.githubusercontent.com/Kerfand/UniXNU-fuxi/9027d98ca4/package/VideoProbe.cpp
+          echo "VideoProbe.cpp <- Kerfand@9027d98ca4 ($(wc -l < package/VideoProbe.cpp) lines)"
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
@@ -755,7 +771,7 @@ jobs:
           print(f'native USB device mode: kernel_args={len(cmdline)}/1000 B')
           PY
       - name: disable sheng video hardware decoder
-        if: ${{ !inputs.root_image_only }}
+        if: ${{ !inputs.root_image_only && !inputs.vpu_hw_decode }}
         working-directory: UniXNU-fuxi
         run: |
           python3 - <<'PY'
