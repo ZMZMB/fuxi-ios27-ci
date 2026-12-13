@@ -455,6 +455,35 @@ jobs:
                                   "adreno740 FUXI_ZAP_BYTES", args.check)
                   write(kits_path, kits, args.check)
 
+              # ---- patches/xnu/series: skip watchdog + usb-debug patches ---------------
+              # V74: bootstrap pass (build-xnu-4k-baseline.sh) links the final kernel
+              # directly. fuxi-watchdog-policy.patch and fuxi-qcom-usb-debug.patch make
+              # the kernel reference _sheng_boot_watchdog_policy / _qcom_usb_debug_*
+              # which are only provided by archive-19 (post-bootstrap). Result:
+              # ld: symbol(s) not found for architecture arm64e.kernel.
+              # Disabling the two entries in series makes the bootstrap kernel link
+              # cleanly; the driver archive still builds (standalone) if applied later.
+              series_path = root / "patches" / "xnu" / "series"
+              series = read(series_path) if series_path.is_file() else None
+              if series is not None:
+                  lines = series.splitlines()
+                  nl = "\r\n" if "\r\n" in series else "\n"
+                  disabled = 0
+                  for i, ln in enumerate(lines):
+                      s = ln.strip()
+                      if (s.endswith("fuxi-watchdog-policy.patch") or
+                              s.endswith("fuxi-qcom-usb-debug.patch")):
+                          if s.startswith("#"):
+                              changes.append("series line %d already disabled: %s" % (i+1, s))
+                          else:
+                              lines[i] = "# " + ln
+                              disabled += 1
+                              changes.append("series line %d disabled: %s" % (i+1, s))
+                  if disabled:
+                      write(series_path, nl.join(lines) + nl, args.check)
+              else:
+                  problems.append("missing file: patches/xnu/series")
+
               # ---- watchdog: a failed launch policy must not panic --------------------
               # Upstream panics in kern_exec.c (that is v30's black screen at 9374);
               # V14 printed and continued. Same one-line change, applied to the XNU patch.
