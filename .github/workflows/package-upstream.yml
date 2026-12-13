@@ -1,4 +1,4 @@
-﻿name: package
+name: package
 
 # Standard UniXNU packaging workflow (docs/porting/packaging.md).
 # The platform seed comes from the repository secret UNIXNU_UNIQUE_CHIP_ID and is
@@ -6,6 +6,9 @@
 # them, then delete the run. Run it in a fork of this repository.
 
 on:
+  push:
+    branches:
+      - v73-kerfand-gpu
   workflow_dispatch:
     inputs:
       os:
@@ -24,7 +27,7 @@ on:
       usb_debug:
         description: "Use USB CDC-ACM serial debug log (qcom-usb-debug=1) instead of native Apple USB Device mode (usb=1)"
         type: boolean
-        default: false
+        default: true
       absinthe_relay:
         description: "Optional Mac LAN Absinthe relay host[:port] for Apple ID / iCloud login (e.g. 192.168.1.25:16969)"
         type: string
