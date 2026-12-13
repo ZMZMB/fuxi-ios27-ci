@@ -63,7 +63,7 @@ on:
       vpu_hw_decode:
         description: "Enable Iris VPU hardware video decoder via Kerfand 9027d98 fix; when true, sheng-video=0 is NOT injected (default OFF keeps known-good behavior)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -138,18 +138,7 @@ jobs:
             cp /tmp/ov.tmp "$f"
             echo "overlay: $f <- $url ($(wc -c < "$f") bytes)"
           done
-      - name: apply Kerfand VPU hardware decoder fix (9027d98)
-        if: ${{ !inputs.root_image_only }}
-        working-directory: UniXNU-fuxi
-        run: |
-          set -euo pipefail
-          # Kerfand/UniXNU-fuxi @ 9027d98ca4: "Fix Iris VPU hardware decoder bring-up:
-          # WC-safe firmware copy into the carveout". Base VideoProbe.cpp in
-          # Mrioosts/UniXNU-fuxi is byte-identical to Kerfand's pre-fix version, so
-          # overwriting with the pinned fixed file is a clean, reproducible apply.
-          curl -fsSL -o package/VideoProbe.cpp \
-            https://raw.githubusercontent.com/Kerfand/UniXNU-fuxi/9027d98ca4/package/VideoProbe.cpp
-          echo "VideoProbe.cpp <- Kerfand@9027d98ca4 ($(wc -l < package/VideoProbe.cpp) lines)"
+      # VPU hard-decoder fix (Kerfand 9027d98) is already in Kerfand HEAD base; no curl overlay needed.
       # V73: base is Kerfand/UniXNU-fuxi @ HEAD, already contains newer camera (d834d8b3)
       # + gpu DCVS/thermal (edb3f54b) + coreservicesd/apns (f0867003) fixes. Old Mrioosts
       # bf7bca5/760e54d overlays dropped so they cannot overwrite Kerfand newer files.
