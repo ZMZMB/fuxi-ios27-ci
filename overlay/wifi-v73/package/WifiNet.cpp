@@ -1121,3 +1121,11 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
       ifnet_capabilities_enabled(ifp));
 #endif
 }
+
+// Display sleep/wake coordination demanded by LegacyDisplayProbe, FuxiBacklight and
+// FuxiButtonProbe. The v73 join state machine keeps no display state, so the hook only
+// nudges the WiFi thread: a frame queued while the panel was off is delivered on wake.
+extern "C" void fuxi_wifi_display_power(bool on) {
+  (void)on;
+  sheng_wifi_wake();
+}
