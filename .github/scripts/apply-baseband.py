@@ -36,176 +36,53 @@ FIXUPS = [
     'CommCenter,96390,80000034,04000014',
 ]
 
-# V72's fileset leaves a small window for native code.  The bundle compiles
-# FuxiModemProbe.cpp with -force_load, but nothing in the tree calls
-# native_fuxi_modem_probe(); its 3400 lines of bring-up/survey code only burn
-# that window.  Keep the three symbols other baseband units actually need and
-# drop the rest.  RMTFS assignment is kept real (the modem needs the SMMU
-# ownership handover), and the IPA DMA allocator is copied verbatim.
-MODEM_LITE_SOURCE = r'''#pragma clang diagnostic ignored "-Wunused-function"
-#include <IOKit/IOLib.h>
-#include <IOKit/IOMemoryDescriptor.h>
-#include <IOKit/IOBufferMemoryDescriptor.h>
-#include <IOKit/IODeviceMemory.h>
-#include <kern/clock.h>
-#include <sys/errno.h>
-#include <sys/systm.h>
-#include <string.h>
-
-#include "FuxiModemScm.h"
-#include "FuxiModemAssign.h"
-#include "QcomScm.h"
-
-extern int printf(const char *format, ...);
-
-namespace {
-
-constexpr uint64_t kMetadataPageBytes = 4096;
-
-struct ScmResult {
-    int64_t x0;
-    uint64_t x1;
-};
-
-ScmResult smcCall(uint32_t svc, uint32_t command, uint32_t arginfo,
-                  uint64_t x2, uint64_t x3, uint64_t x4, uint64_t x5)
-{
-    ScmResult result = {-1, 0};
-    unsigned resumes = 0;
-    for (unsigned busy = 0; busy < 20; ++busy) {
-        uint64_t function = qcom_scm_fn(svc, command), session = 0;
-        for (;;) {
-            register uint64_t x0 __asm__("x0") = function;
-            register uint64_t x1 __asm__("x1") = arginfo;
-            register uint64_t r2 __asm__("x2") = x2;
-            register uint64_t r3 __asm__("x3") = x3;
-            register uint64_t r4 __asm__("x4") = x4;
-            register uint64_t r5 __asm__("x5") = x5;
-            register uint64_t x6 __asm__("x6") = session;
-            register uint64_t x7 __asm__("x7") = 0;
-            __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(r2), "+r"(r3),
-                             "+r"(r4), "+r"(r5), "+r"(x6), "+r"(x7)
-                             :: "x8", "x9", "x10", "x11", "x12", "x13", "x14",
-                                "x15", "x16", "x17", "memory");
-            result = ScmResult{static_cast<int64_t>(x0), x1};
-            if (static_cast<int64_t>(x0) != QCOM_SCM_INTERRUPTED || ++resumes > 100000) break;
-            function = QCOM_SCM_INTERRUPTED;
-            session = x6;
-        }
-        if (result.x0 != QCOM_SCM_V2_EBUSY) break;
-        IOSleep(30);
-    }
-    return result;
-}
-
-void cleanToPoc(const void *start, size_t length)
-{
-    uint64_t ctr = 0;
-    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
-    const uintptr_t line = static_cast<uintptr_t>(4) << ((ctr >> 16) & 15);
-    for (uintptr_t at = reinterpret_cast<uintptr_t>(start) & ~(line - 1);
-         at < reinterpret_cast<uintptr_t>(start) + length; at += line)
-        __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
-    __asm__ volatile("dsb sy" ::: "memory");
-}
-
-IOBufferMemoryDescriptor *allocSecurePage()
-{
-    IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, static_cast<IOOptionBits>(kIODirectionInOut) |
-                         static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
-        kMetadataPageBytes, 0xfffffffffffff000ull);
-    if (!buffer || buffer->prepare() != kIOReturnSuccess) {
-        if (buffer) buffer->release();
-        return nullptr;
-    }
-    uint8_t *va = static_cast<uint8_t *>(buffer->getBytesNoCopy());
-    if (!va) {
-        buffer->release();
-        return nullptr;
-    }
-    bzero(va, static_cast<size_t>(kMetadataPageBytes));
-    return buffer;
-}
-
-int assignOnce(uint64_t address, uint64_t size, const uint32_t *dest_vmids,
-               const uint32_t *dest_perms, unsigned dest_count, const char *label)
-{
-    const unsigned src_count = 1;
-    const uint64_t block_bytes = fuxi_modem_assign_block_size(src_count, dest_count);
-    const uint64_t ext_bytes = FUXI_MODEM_ASSIGN_EXT_SIZE;
-    if (block_bytes + ext_bytes > kMetadataPageBytes) return -5;
-    IOBufferMemoryDescriptor *buffer = allocSecurePage();
-    if (!buffer) return -12;
-    uint8_t *va = static_cast<uint8_t *>(buffer->getBytesNoCopy());
-    const uint64_t base = buffer->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone);
-    uint8_t *block = va;
-    uint8_t *ext = va + block_bytes;
-    const uint32_t src_vmids[1] = {FUXI_MODEM_VMID_HLOS};
-    fuxi_modem_assign_write_block_many(block, address, size, src_vmids, src_count,
-                                       dest_vmids, dest_perms, dest_count);
-    const uint64_t map_offset = fuxi_modem_assign_mem_map_offset(src_count);
-    const uint64_t mem_to_map_phys = base + map_offset;
-    const uint64_t dest_offset = fuxi_modem_assign_perm_offset(src_count, dest_count);
-    const uint64_t dest_phys = base + dest_offset;
-    const uint64_t src_size = (uint64_t)src_count * FUXI_MODEM_ASSIGN_SRC_ENTRY;
-    const uint64_t dest_size = (uint64_t)dest_count * FUXI_MODEM_ASSIGN_PERM_SIZE;
-    fuxi_modem_assign_write_ext(ext, src_size, dest_phys, dest_size);
-    cleanToPoc(va, static_cast<size_t>(block_bytes + ext_bytes));
-    const uint64_t ext_phys = base + block_bytes;
-    const ScmResult result = smcCall(FUXI_MODEM_MP_SVC, FUXI_MODEM_MP_ASSIGN,
-                                     fuxi_modem_assign_arginfo(), mem_to_map_phys,
-                                     FUXI_MODEM_ASSIGN_MEM_MAP_SIZE, base, ext_phys);
-    printf("FUXI_MODEM: the assign %s: x0 %lld, x1 %llu\n", label,
-           static_cast<long long>(result.x0), static_cast<unsigned long long>(result.x1));
-    buffer->release();
-    return result.x0 == 0 ? 0 : -1;
-}
-
-}  // namespace
-
-extern "C" void *fuxi_ipa_dma_alloc(size_t bytes, uint64_t *phys)
-{
-    static const uint64_t masks[] = {0x00000000fffff000ull, 0xfffffffffffff000ull};
-    for (unsigned i = 0; i < 2; ++i) {
-        IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, static_cast<IOOptionBits>(kIODirectionInOut) |
-                             static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
-            bytes, masks[i]);
-        if (!buffer) { printf("FUXI_MODEM: ipa-data dma try %u: no buffer (%zu B)\n", i, bytes); continue; }
-        const IOReturn prep = buffer->prepare();
-        if (prep != kIOReturnSuccess) {
-            printf("FUXI_MODEM: ipa-data dma try %u: prepare %#x\n", i, prep);
-            buffer->release();
-            continue;
-        }
-        IOByteCount contiguous = 0;
-        const uint64_t pa = buffer->getPhysicalSegment(0, &contiguous, kIOMemoryMapperNone);
-        void *va = buffer->getBytesNoCopy();
-        printf("FUXI_MODEM: ipa-data dma try %u: pa %#llx contiguous %llu va %p\n", i,
-               (unsigned long long)pa, (unsigned long long)contiguous, va);
-        if (va && pa && contiguous >= bytes && pa + bytes <= (1ull << 40)) {
-            *phys = pa;
-            return va;
-        }
-        buffer->complete();
-        buffer->release();
-    }
-    return nullptr;
-}
-
-extern "C" int fuxi_modem_rmtfs_assign(uint64_t address, uint64_t size, unsigned owners)
-{
-    if (owners < 1) owners = 1;
-    if (owners > 3) owners = 3;
-    const uint32_t vmids[3] = {FUXI_MODEM_VMID_HLOS, FUXI_MODEM_VMID_MSS_MSA, FUXI_MODEM_VMID_NAV};
-    const uint32_t perms[3] = {FUXI_MODEM_PERM_RW, FUXI_MODEM_PERM_RW, FUXI_MODEM_PERM_RW};
-    return assignOnce(address, size, vmids, perms, owners, "rmtfs");
-}
-
-extern "C" void fuxi_modem_ipcc_id(uint32_t id) { (void)id; }
-
-extern "C" unsigned fuxi_modem_diag_resources(void) { return 0u; }
+# V72's fileset leaves only 0xba8000 bytes between the last retained kext and
+# the original __DATA mapping for native __TEXT_EXEC + __KLD.  The baseband
+# archive is -force_load'ed and overfills it.  Trimming sources cannot help
+# (the gap is fixed by the original kernelcache) and moving __DATA collides
+# with the retained kext data that follows it.  emit_images computes the
+# dependency closure before rebase_collection, so drop the highest-addressed
+# retained kexts there until the window fits; --allow-missing binds any pairing
+# into a dropped kext to the panic stub.  Injected into fileset_emit.py.
+WINDOW_FIX = r'''    roots = list(roots)
+    code_seg = next(s for s in cache.segments if s['name'] == '__TEXT_EXEC')
+    data_va = next(s for s in cache.segments if s['name'] == '__DATA')['va']
+    native_text = next(s for s in native.segments if s['name'] == '__TEXT_EXEC')['size']
+    native_kld = next(s for s in native.segments if s['name'] == '__KLD')['size']
+    need = ((native_text + PAGE - 1) // PAGE) * PAGE + native_kld
+    dropped_roots = []
+    prev_end = None
+    for _ in range(64):
+        closure = dependency_closure(cache, roots)
+        tops = []
+        for name, (_, offset) in cache.entries.items():
+            if name == 'com.apple.kernel' or name not in closure:
+                continue
+            for segment in Image(cache.data, offset).segments:
+                if not segment['size'] or segment['name'] == '__LINKEDIT':
+                    continue
+                if code_seg['va'] <= segment['va'] < code_seg['va'] + code_seg['size']:
+                    tops.append((segment['va'] + segment['size'], name))
+        end_kept = max([code_seg['va']] + [e for e, _ in tops])
+        avail = data_va - ((end_kept + PAGE - 1) // PAGE) * PAGE
+        print('fuxi-window: need=%#x avail=%#x end_kept=%#x dropped=%d'
+              % (need, avail, end_kept, len(dropped_roots)), flush=True)
+        if need <= avail:
+            break
+        if prev_end is not None and end_kept >= prev_end:
+            raise ValueError('fuxi: dropping a trailing kext did not widen the window')
+        prev_end = end_kept
+        if not tops:
+            raise ValueError('fuxi: no retained kext left to drop')
+        victim = max(tops)[1]
+        if victim in roots:
+            roots.remove(victim)
+        roots.append('!' + victim)
+        dropped_roots.append(victim)
+    else:
+        raise ValueError('fuxi: could not widen the native code window')
+    print('fuxi-window: final window %#x, dropped roots: %s'
+          % (avail, ', '.join(dropped_roots) or 'none'), flush=True)
 '''
 
 
@@ -232,13 +109,6 @@ def main():
         (dst / f.name).write_bytes(data)
     print(f'baseband: staged {len(files)} source files into package/')
 
-    # The full probe is dead weight on V72: nothing calls
-    # native_fuxi_modem_probe(), but -force_load would link all of it and
-    # overflow the prelink code window.  Replace it with a trimmed unit that
-    # keeps only the symbols other baseband objects reference.
-    (dst / 'FuxiModemLite.cpp').write_text(MODEM_LITE_SOURCE, encoding='utf-8')
-    print('baseband: installed trimmed FuxiModemLite.cpp (probe bring-up dropped)')
-
     # 2. XNU patches and their series entries.
     patch_dir = TREE / 'patches' / 'xnu'
     series_path = patch_dir / 'series'
@@ -256,8 +126,6 @@ def main():
     script = TREE / 'scripts' / 'build-fuxi-touch-hid-27.py'
     s = script.read_text(encoding='utf-8')
     block = (BUNDLE / 'build-block.txt').read_text(encoding='utf-8')
-    block = block.replace("'FuxiModemProbe.cpp'", "'FuxiModemLite.cpp'")
-    block = block.replace("'FuxiModemProbe',", "'FuxiModemLite',")
     if 'FUXI_MODEM_CONST_TO_DATA' not in s:
         anchor = '    c_objects = []\n'
         assert anchor in s, 'touch-hid script: c_objects anchor missing'
@@ -356,21 +224,8 @@ def main():
         dt.write_text(d.replace(old, new, 1), encoding='utf-8')
         print('baseband: devicetree.py emits /baseband')
 
-    # 8. Widen the native code window in XnuPrelink's fileset layout.
-    #
-    # V72's stock Layout places native __TEXT_EXEC immediately after the last
-    # retained kext, leaving only a narrow gap before the original __DATA
-    # mapping.  The baseband archive is -force_load'ed, so its text pushes the
-    # following __KLD past __DATA and Layout aborts with "Native code would
-    # collide with collection data".  Trimming source files cannot help: the
-    # gap is fixed by the original kernelcache, not by our build.
-    #
-    # The bytes below the retained kexts are the old com.apple.kernel text.
-    # That entry is explicitly excluded from the closure, so its mapping is
-    # replaceable (the stock code already overwrites the old __TEXT header in
-    # the __PRELINK_TEXT hole).  Fall back to the start of the root __TEXT_EXEC
-    # when the stock placement no longer fits, and always print the exact
-    # numbers so a future failure is diagnosable without another guess.
+    # 8. Print the exact layout numbers.  The window itself is widened in step 9;
+    # this patch keeps the stock placement and just makes every run diagnosable.
     layout = XNU / 'kits' / 'XnuPrelink' / 'fileset_layout.py'
     assert layout.is_file(), f'XnuPrelink layout missing: {layout}'
     layout_text = layout.read_text(encoding='utf-8')
@@ -392,35 +247,37 @@ def main():
         text_size = self.segment('__TEXT_EXEC')['size']
         kld_size = self.segment('__KLD')['size']
         data_va = self.roots['__DATA']['va']
-        chosen = None
-        for start in (align(end_kept), align(code['va'])):
-            proposed_end = align(start + text_size) + kld_size
-            overlaps = any(start < e and b < proposed_end for b, e in self.occupied)
-            print('fuxi-layout: start=%#x text=%#x kld=%#x end=%#x data=%#x '
-                  'window=%#x overlap=%s' % (start, text_size, kld_size, proposed_end,
-                  data_va, data_va - start, overlaps), flush=True)
-            if proposed_end <= data_va and not overlaps:
-                chosen = start
-                break
-        if chosen is None:
-            raise ValueError(
-                'Native code would collide with collection data: '
-                'text=%#x kld=%#x end_kept=%#x data=%#x window=%#x' %
-                (text_size, kld_size, end_kept, data_va, data_va - align(end_kept)))
-        print('fuxi-layout: native __TEXT_EXEC at %#x' % chosen, flush=True)
-        self.reserve('__TEXT_EXEC', chosen)
+        start = align(end_kept)
+        print('fuxi-layout: start=%#x text=%#x kld=%#x end=%#x data=%#x window=%#x'
+              % (start, text_size, kld_size, align(start + text_size) + kld_size,
+                 data_va, data_va - start), flush=True)
+        self.reserve('__TEXT_EXEC', start)
         self.reserve('__KLD', align(self.end('__TEXT_EXEC')))
         self.reserve('__LAST', self.end('__KLD'))
         code_end = self.end('__KLD')
         # The old kernel boot segment and prelink XML are replaceable, provided
         # no retained kext uses them. Move XML into its own mapping below.
+        if code_end > self.roots['__DATA']['va']:
+            raise ValueError('Native code would collide with collection data')
 """
     if 'fuxi-layout' not in layout_text:
         assert old_block in layout_text, 'fileset_layout.py: Layout.__init__ anchor missing'
         write(layout, layout_text.replace(old_block, new_block, 1))
-        print('baseband: XnuPrelink layout widened for the baseband archive')
+        print('baseband: XnuPrelink layout diagnostics installed')
     else:
         print('baseband: XnuPrelink layout already patched')
+
+    # 9. Widen the window itself, before the collection metadata is rebased.
+    emit = XNU / 'kits' / 'XnuPrelink' / 'fileset_emit.py'
+    assert emit.is_file(), f'XnuPrelink emitter missing: {emit}'
+    emit_text = emit.read_text(encoding='utf-8')
+    anchor = "    closure = dependency_closure(cache, roots)\n"
+    assert anchor in emit_text, 'fileset_emit.py: closure anchor missing'
+    if 'fuxi-window' not in emit_text:
+        write(emit, emit_text.replace(anchor, anchor + WINDOW_FIX, 1))
+        print('baseband: XnuPrelink closure widened for the baseband archive')
+    else:
+        print('baseband: XnuPrelink closure already patched')
 
 
 if __name__ == '__main__':
