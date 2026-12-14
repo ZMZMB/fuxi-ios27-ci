@@ -70,27 +70,22 @@ jobs:
           chmod +x UniXNU-fuxi/scripts/*.sh UniXNU-fuxi/scripts/*.py 2>/dev/null || true
           python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
           grep -n 'owned_memory_size\|first_lba\|last_lba\|size_mib' UniXNU-fuxi/board.toml
-      - name: restore v72 audio+haptics subsystem
+      - name: install wifi-v73 join state machine
         run: |
           set -euo pipefail
-          O=ci/overlay/audio-v72
+          O=ci/overlay/wifi-v73
           D=UniXNU-fuxi
-          for f in hal/ShengAudioPlugIn.c hal/ShengAudioHalMath.h hal/tests/sheng_hal_math_host.c \
-                   package/ShengAudioService.cpp package/ShengAudioAbi.h package/AudioProbe.cpp \
-                   package/LegacyDisplayProbe.cpp package/FuxiHapticsProbe.cpp \
-                   package/FuxiHapticsCore.h package/tests/fuxi_haptics_host.c; do
+          for f in package/WifiNet.cpp package/WifiProbe.cpp scripts/build-ath12k-wifi.py; do
             install -m 0644 "$O/$f" "$D/$f"
           done
-          echo 'restored v72 audio/haptics:'
-          sha256sum "$D/hal/ShengAudioPlugIn.c" "$D/package/ShengAudioService.cpp" \
-                    "$D/package/ShengAudioAbi.h" "$D/package/FuxiHapticsProbe.cpp"
-          if grep -q ShengAudioSetHaptic "$D/package/ShengAudioAbi.h"; then
-            echo 'ERROR: upstream Actuator path still present in Abi'; exit 1
-          fi
-          if grep -q sendHaptic "$D/hal/ShengAudioPlugIn.c"; then
-            echo 'ERROR: upstream sendHaptic still present in HAL'; exit 1
-          fi
-          echo 'audio/haptics rollback verified: no Actuator stream path'
+          chmod +x "$D/scripts/build-ath12k-wifi.py"
+          sha256sum "$D/package/WifiNet.cpp" "$D/package/WifiProbe.cpp" "$D/scripts/build-ath12k-wifi.py"
+          grep -q gKeepJoin "$D/package/WifiNet.cpp"
+          grep -q disconnect_user "$D/package/WifiNet.cpp"
+          grep -q 'wifi-aj=2' "$D/package/WifiNet.cpp"
+          grep -q nw_control_endpoint.h "$D/package/WifiNet.cpp"
+          grep -q 'nw_wifi_control_stats_get' "$D/package/WifiNet.cpp"
+          echo 'wifi-v73 join state machine installed; 650 native audio untouched'
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
