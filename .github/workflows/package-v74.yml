@@ -364,13 +364,20 @@ jobs:
           if old not in text:
               raise SystemExit('Expected "usb=1" in board.toml kernel_args')
           text = text.replace(old, new, 1)
+          # Force the one-shot data reset: without it the stale seed header makes
+          # the kernel skip cluster attach and the device never reaches SpringBoard.
+          if 'data-reset=' not in text:
+              anchor = '  "data-persist=2",\n'
+              if anchor not in text:
+                  raise SystemExit('Expected "data-persist=2" in board.toml kernel_args')
+              text = text.replace(anchor, anchor + '  "data-reset=1",\n', 1)
           # The 8+256 payload caps the kernel command line at 1000 bytes. Drop
           # non-essential tuning args, in this order, until it fits again.
           import re
-          drop = ['cpufreq-boost-max-c=65',
-                  'sched_preemption_disable_debug_mode=0',
+          drop = ['interrupt-masked-debug-mode=0',
+                  'cpufreq-boost-max-c=65',
                   '-no_slto_panic',
-                  'interrupt-masked-debug-mode=0']
+                  'sched_preemption_disable_debug_mode=0']
           removed = []
           for item in drop:
               cmdline = ' '.join(tomllib.loads(text)['payload']['kernel_args'])
@@ -384,8 +391,11 @@ jobs:
           p.write_text(text)
           cmdline = ' '.join(tomllib.loads(text)['payload']['kernel_args'])
           print('usb_debug enabled: kernel_args=%d/1000 B, dropped=%s' % (len(cmdline), removed))
+          print('data-reset present:', 'data-reset=1' in cmdline)
           if len(cmdline) >= 1000:
               raise SystemExit('kernel_args too long with usb_debug: %d >= 1000' % len(cmdline))
+          if 'data-reset=1' not in cmdline:
+              raise SystemExit('data-reset=1 missing from kernel_args')
           PY
           grep -n 'qcom-usb-debug\|qcom-usb-ctl' board.toml
       - name: package-v74
