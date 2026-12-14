@@ -86,6 +86,8 @@ jobs:
           grep -q nw_control_endpoint.h "$D/package/WifiNet.cpp"
           grep -q 'nw_wifi_control_stats_get' "$D/package/WifiNet.cpp"
           grep -q "void fuxi_wifi_display_power" "$D/package/WifiNet.cpp"
+          ! grep -q "class IONetworkStack : public IOService" "$D/package/WifiNet.cpp"
+          grep -q "fuxi_network_stack_probe" "$D/package/WifiNet.cpp"
           echo 'wifi-v73 join state machine installed; 650 native audio untouched'
       - uses: actions/checkout@v4
         with:
