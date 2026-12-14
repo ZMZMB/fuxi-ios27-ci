@@ -839,9 +839,15 @@ jobs:
           if len(cmdline) >= 1000:
               raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1000')
           PY
+      - name: fetch baseband integration files
+        uses: actions/checkout@v4
+        with:
+          repository: ZMZMB/fuxi-ios27-ci
+          ref: ${{ github.ref }}
+          path: ci-baseband
       - name: fuxi baseband full bring-up (V72)
         if: ${{ !inputs.root_image_only }}
-        run: python3 .github/scripts/apply-baseband.py
+        run: python3 ci-baseband/.github/scripts/apply-baseband.py
       - name: package
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi

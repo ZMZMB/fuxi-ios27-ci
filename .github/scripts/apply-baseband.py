@@ -7,9 +7,10 @@ before scripts/package.sh. Everything it changes is local to the runner.
 import pathlib
 import tomllib
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-TREE = ROOT / 'UniXNU-fuxi'
-XNU = ROOT / 'UniXNU'
+ROOT = pathlib.Path(__file__).resolve().parents[2]   # ci-baseband checkout
+WORK = ROOT.parent                                  # GITHUB_WORKSPACE
+TREE = WORK / 'UniXNU-fuxi'
+XNU = WORK / 'UniXNU'
 BUNDLE = ROOT / '.github' / 'baseband'
 
 # The cmdline budget is 994 B for the data partition used by this device.

@@ -9,8 +9,8 @@ The preboot half needs /chosen/boot-manifest-hash, which this ADT does not carry
 
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8738,4 +8738,32 @@
- 		printf("[bluetooth-runtime] library=%d/%d executables=%d/%d\n", bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status);
+@@ -8788,4 +8788,32 @@
+ 		printf("[appsync-runtime] library=%d/%d\n", as_lib_stage, as_lib_status);
  	}
 +	/* fuxi baseband firmware: ABM's "FW base path" log line says which of its paths it takes. */
 +	uint32_t bbfw_modem = 0;
