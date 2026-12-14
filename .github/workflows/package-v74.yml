@@ -366,10 +366,10 @@ jobs:
           text = text.replace(old, new, 1)
           # Force the one-shot data reset: without it the stale seed header makes
           # the kernel skip cluster attach and the device never reaches SpringBoard.
-          if 'data-reset=' not in text:
-              anchor = '  "data-persist=2",\n'
-              if anchor not in text:
-                  raise SystemExit('Expected "data-persist=2" in board.toml kernel_args')
+          anchor = '  "data-persist=2",\n'
+          if anchor not in text:
+              raise SystemExit('Expected "data-persist=2" in board.toml kernel_args')
+          if '  "data-reset=1",\n' not in text:
               text = text.replace(anchor, anchor + '  "data-reset=1",\n', 1)
           # The 8+256 payload caps the kernel command line at 1000 bytes. Drop
           # non-essential tuning args, in this order, until it fits again.
