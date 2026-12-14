@@ -199,32 +199,8 @@ jobs:
           #   f08670034f  coreservicesd/天气/apns
           #   91523e38df  四摄相机
           files=(
-            # VPU / B站黑屏
-            package/VideoProbe.cpp
-            drivers/QcomIris/kernel/VtHost.cpp
-            # GPU DCVS / 帧率 / cpu空转
-            package/BootProcessProbe.c
-            package/BootUsbDebugGlue.c
-            package/BootWatchdogPolicy.c
-            package/CpuFreqProbe.cpp
-            package/FuxiBacklight.cpp
-            package/FuxiGLProbe.m
-            package/FuxiHwdt.inc.c
-            package/FuxiSensorProbe.cpp
-            package/FuxiTouchProbe.cpp
-            package/FuxiWebProbe.m
-            package/GpuPowerProbe.cpp
-            package/HidInputProbe.cpp
-            package/LegacyDisplayProbe.cpp
-            package/fuxi-logdump.m
-            scripts/build-fuxi-usb-debug.py
-            # coreservicesd / 天气 / apns
+            # Apple ID 注入（其他 Kerfand probe 文件跟 Mrioosts 编译脚本接口不兼容，先全去掉）
             package/FuxiAppleID.mm
-            scripts/build-fuxi-gpu-addon.py
-            # 四摄相机 (AudioProbe.cpp dropped: references ShengAudioDiag.cur_peak
-            # which exists only in Kerfand's audio HAL merge; Mrioosts 77a5533 struct
-            # does not have it and the field is not needed for camera bring-up)
-            package/FuxiCamSensorProbe.cpp
           )
           for f in "${files[@]}"; do
             url="$base/$f"
