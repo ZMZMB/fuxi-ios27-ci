@@ -173,7 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, glob
+          import os, glob, tomllib
           # board.toml may live at repo root or be nested; find it, else skip.
           candidates = ['board.toml'] + glob.glob('**/board.toml', recursive=True)
           candidates = [c for c in candidates if os.path.isfile(c)]
@@ -190,8 +190,18 @@ jobs:
                   anchor = '  "gpu-dcvs=1",\n'
                   if anchor in s:
                       s = s.replace(anchor, anchor + '  "log-wifi=1",\n', 1)
+                      # +11 B would push the later usb_debug / sheng-video steps
+                      # past the 1000 B cmdline limit. -no_slto_panic is one of
+                      # the DROP_FIRST args the baseband bring-up removes anyway,
+                      # so dropping it here keeps the extra knob budget-neutral.
+                      trim = '  "-no_slto_panic",\n'
+                      if trim in s:
+                          s = s.replace(trim, '', 1)
+                          print(f'{p}: - -no_slto_panic (baseband DROP_FIRST)')
                       open(p, 'w').write(s)
                       print(f'{p}: + log-wifi=1 (gpu-dcvs=1 kept)')
+                      cmd = ' '.join(tomllib.loads(s)['payload']['kernel_args'])
+                      print(f'{p}: kernel_args={len(cmd)}/1000 B after wifi fix')
                   else:
                       print(f'{p}: gpu-dcvs=1 anchor not found; log-wifi=1 NOT injected')
           PY
