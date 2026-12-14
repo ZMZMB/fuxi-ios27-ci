@@ -36,6 +36,178 @@ FIXUPS = [
     'CommCenter,96390,80000034,04000014',
 ]
 
+# V72's fileset leaves a small window for native code.  The bundle compiles
+# FuxiModemProbe.cpp with -force_load, but nothing in the tree calls
+# native_fuxi_modem_probe(); its 3400 lines of bring-up/survey code only burn
+# that window.  Keep the three symbols other baseband units actually need and
+# drop the rest.  RMTFS assignment is kept real (the modem needs the SMMU
+# ownership handover), and the IPA DMA allocator is copied verbatim.
+MODEM_LITE_SOURCE = r'''#pragma clang diagnostic ignored "-Wunused-function"
+#include <IOKit/IOLib.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceMemory.h>
+#include <kern/clock.h>
+#include <sys/errno.h>
+#include <sys/systm.h>
+#include <string.h>
+
+#include "FuxiModemScm.h"
+#include "FuxiModemAssign.h"
+#include "QcomScm.h"
+
+extern int printf(const char *format, ...);
+
+namespace {
+
+constexpr uint64_t kMetadataPageBytes = 4096;
+
+struct ScmResult {
+    int64_t x0;
+    uint64_t x1;
+};
+
+ScmResult smcCall(uint32_t svc, uint32_t command, uint32_t arginfo,
+                  uint64_t x2, uint64_t x3, uint64_t x4, uint64_t x5)
+{
+    ScmResult result = {-1, 0};
+    unsigned resumes = 0;
+    for (unsigned busy = 0; busy < 20; ++busy) {
+        uint64_t function = qcom_scm_fn(svc, command), session = 0;
+        for (;;) {
+            register uint64_t x0 __asm__("x0") = function;
+            register uint64_t x1 __asm__("x1") = arginfo;
+            register uint64_t r2 __asm__("x2") = x2;
+            register uint64_t r3 __asm__("x3") = x3;
+            register uint64_t r4 __asm__("x4") = x4;
+            register uint64_t r5 __asm__("x5") = x5;
+            register uint64_t x6 __asm__("x6") = session;
+            register uint64_t x7 __asm__("x7") = 0;
+            __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(r2), "+r"(r3),
+                             "+r"(r4), "+r"(r5), "+r"(x6), "+r"(x7)
+                             :: "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+                                "x15", "x16", "x17", "memory");
+            result = ScmResult{static_cast<int64_t>(x0), x1};
+            if (static_cast<int64_t>(x0) != QCOM_SCM_INTERRUPTED || ++resumes > 100000) break;
+            function = QCOM_SCM_INTERRUPTED;
+            session = x6;
+        }
+        if (result.x0 != QCOM_SCM_V2_EBUSY) break;
+        IOSleep(30);
+    }
+    return result;
+}
+
+void cleanToPoc(const void *start, size_t length)
+{
+    uint64_t ctr = 0;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    const uintptr_t line = static_cast<uintptr_t>(4) << ((ctr >> 16) & 15);
+    for (uintptr_t at = reinterpret_cast<uintptr_t>(start) & ~(line - 1);
+         at < reinterpret_cast<uintptr_t>(start) + length; at += line)
+        __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+IOBufferMemoryDescriptor *allocSecurePage()
+{
+    IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, static_cast<IOOptionBits>(kIODirectionInOut) |
+                         static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+        kMetadataPageBytes, 0xfffffffffffff000ull);
+    if (!buffer || buffer->prepare() != kIOReturnSuccess) {
+        if (buffer) buffer->release();
+        return nullptr;
+    }
+    uint8_t *va = static_cast<uint8_t *>(buffer->getBytesNoCopy());
+    if (!va) {
+        buffer->release();
+        return nullptr;
+    }
+    bzero(va, static_cast<size_t>(kMetadataPageBytes));
+    return buffer;
+}
+
+int assignOnce(uint64_t address, uint64_t size, const uint32_t *dest_vmids,
+               const uint32_t *dest_perms, unsigned dest_count, const char *label)
+{
+    const unsigned src_count = 1;
+    const uint64_t block_bytes = fuxi_modem_assign_block_size(src_count, dest_count);
+    const uint64_t ext_bytes = FUXI_MODEM_ASSIGN_EXT_SIZE;
+    if (block_bytes + ext_bytes > kMetadataPageBytes) return -5;
+    IOBufferMemoryDescriptor *buffer = allocSecurePage();
+    if (!buffer) return -12;
+    uint8_t *va = static_cast<uint8_t *>(buffer->getBytesNoCopy());
+    const uint64_t base = buffer->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone);
+    uint8_t *block = va;
+    uint8_t *ext = va + block_bytes;
+    const uint32_t src_vmids[1] = {FUXI_MODEM_VMID_HLOS};
+    fuxi_modem_assign_write_block_many(block, address, size, src_vmids, src_count,
+                                       dest_vmids, dest_perms, dest_count);
+    const uint64_t map_offset = fuxi_modem_assign_mem_map_offset(src_count);
+    const uint64_t mem_to_map_phys = base + map_offset;
+    const uint64_t dest_offset = fuxi_modem_assign_perm_offset(src_count, dest_count);
+    const uint64_t dest_phys = base + dest_offset;
+    const uint64_t src_size = (uint64_t)src_count * FUXI_MODEM_ASSIGN_SRC_ENTRY;
+    const uint64_t dest_size = (uint64_t)dest_count * FUXI_MODEM_ASSIGN_PERM_SIZE;
+    fuxi_modem_assign_write_ext(ext, src_size, dest_phys, dest_size);
+    cleanToPoc(va, static_cast<size_t>(block_bytes + ext_bytes));
+    const uint64_t ext_phys = base + block_bytes;
+    const ScmResult result = smcCall(FUXI_MODEM_MP_SVC, FUXI_MODEM_MP_ASSIGN,
+                                     fuxi_modem_assign_arginfo(), mem_to_map_phys,
+                                     FUXI_MODEM_ASSIGN_MEM_MAP_SIZE, base, ext_phys);
+    printf("FUXI_MODEM: the assign %s: x0 %lld, x1 %llu\n", label,
+           static_cast<long long>(result.x0), static_cast<unsigned long long>(result.x1));
+    buffer->release();
+    return result.x0 == 0 ? 0 : -1;
+}
+
+}  // namespace
+
+extern "C" void *fuxi_ipa_dma_alloc(size_t bytes, uint64_t *phys)
+{
+    static const uint64_t masks[] = {0x00000000fffff000ull, 0xfffffffffffff000ull};
+    for (unsigned i = 0; i < 2; ++i) {
+        IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, static_cast<IOOptionBits>(kIODirectionInOut) |
+                             static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+            bytes, masks[i]);
+        if (!buffer) { printf("FUXI_MODEM: ipa-data dma try %u: no buffer (%zu B)\n", i, bytes); continue; }
+        const IOReturn prep = buffer->prepare();
+        if (prep != kIOReturnSuccess) {
+            printf("FUXI_MODEM: ipa-data dma try %u: prepare %#x\n", i, prep);
+            buffer->release();
+            continue;
+        }
+        IOByteCount contiguous = 0;
+        const uint64_t pa = buffer->getPhysicalSegment(0, &contiguous, kIOMemoryMapperNone);
+        void *va = buffer->getBytesNoCopy();
+        printf("FUXI_MODEM: ipa-data dma try %u: pa %#llx contiguous %llu va %p\n", i,
+               (unsigned long long)pa, (unsigned long long)contiguous, va);
+        if (va && pa && contiguous >= bytes && pa + bytes <= (1ull << 40)) {
+            *phys = pa;
+            return va;
+        }
+        buffer->complete();
+        buffer->release();
+    }
+    return nullptr;
+}
+
+extern "C" int fuxi_modem_rmtfs_assign(uint64_t address, uint64_t size, unsigned owners)
+{
+    if (owners < 1) owners = 1;
+    if (owners > 3) owners = 3;
+    const uint32_t vmids[3] = {FUXI_MODEM_VMID_HLOS, FUXI_MODEM_VMID_MSS_MSA, FUXI_MODEM_VMID_NAV};
+    const uint32_t perms[3] = {FUXI_MODEM_PERM_RW, FUXI_MODEM_PERM_RW, FUXI_MODEM_PERM_RW};
+    return assignOnce(address, size, vmids, perms, owners, "rmtfs");
+}
+
+extern "C" void fuxi_modem_ipcc_id(uint32_t id) { (void)id; }
+
+extern "C" unsigned fuxi_modem_diag_resources(void) { return 0u; }
+'''
+
 
 def section(text, header):
     start = text.index(header)
@@ -60,6 +232,13 @@ def main():
         (dst / f.name).write_bytes(data)
     print(f'baseband: staged {len(files)} source files into package/')
 
+    # The full probe is dead weight on V72: nothing calls
+    # native_fuxi_modem_probe(), but -force_load would link all of it and
+    # overflow the prelink code window.  Replace it with a trimmed unit that
+    # keeps only the symbols other baseband objects reference.
+    (dst / 'FuxiModemLite.cpp').write_text(MODEM_LITE_SOURCE, encoding='utf-8')
+    print('baseband: installed trimmed FuxiModemLite.cpp (probe bring-up dropped)')
+
     # 2. XNU patches and their series entries.
     patch_dir = TREE / 'patches' / 'xnu'
     series_path = patch_dir / 'series'
@@ -77,6 +256,8 @@ def main():
     script = TREE / 'scripts' / 'build-fuxi-touch-hid-27.py'
     s = script.read_text(encoding='utf-8')
     block = (BUNDLE / 'build-block.txt').read_text(encoding='utf-8')
+    block = block.replace("'FuxiModemProbe.cpp'", "'FuxiModemLite.cpp'")
+    block = block.replace("'FuxiModemProbe',", "'FuxiModemLite',")
     if 'FUXI_MODEM_CONST_TO_DATA' not in s:
         anchor = '    c_objects = []\n'
         assert anchor in s, 'touch-hid script: c_objects anchor missing'
@@ -152,9 +333,9 @@ def main():
 
     # 6. Resolve the diag_resources symbol clash with the stock usb-debug glue.
     # BootUsbDebugGlue.c (compiled into libQcomXnuUsbDebug.a) supplies a placeholder
-    # fuxi_modem_diag_resources() that just returns 0. The baseband probe now supplies
-    # the real one, so two strong definitions collide at the final kernel link.
-    # Make the stock one weak so the baseband implementation overrides it.
+    # fuxi_modem_diag_resources(). FuxiModemLite.cpp supplies the implementation the
+    # USB channel reads, so make the stock one weak to avoid a duplicate-symbol
+    # error; the strong definition in the touch-hid archive wins.
     glue = TREE / 'package' / 'BootUsbDebugGlue.c'
     g = glue.read_text(encoding='utf-8')
     weak_decl = 'unsigned int __attribute__((weak))\nfuxi_modem_diag_resources(void)\n{'
