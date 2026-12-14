@@ -1,0 +1,11 @@
+[adt.baseband.string]
+device_type = "baseband"
+compatible = "baseband,n41"
+
+[adt.baseband.u32]
+class = 3
+"default-options" = 4
+
+[adt.baseband.bytes]
+config = "fa000000f401000000000000e8030000640000006400000000000000000000000000000064000000"
+

@@ -839,6 +839,9 @@ jobs:
           if len(cmdline) >= 1000:
               raise SystemExit(f'kernel_args too long: {len(cmdline)} >= 1000')
           PY
+      - name: fuxi baseband full bring-up (V72)
+        if: ${{ !inputs.root_image_only }}
+        run: python3 .github/scripts/apply-baseband.py
       - name: package
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
