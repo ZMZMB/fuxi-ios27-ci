@@ -794,4 +794,6 @@ jobs:
           assets="../UniXNU/out/fuxi/${{ env.OS_PROFILE }}/fuxi/os-assets"
           python3 scripts/build-fuxi-gpu-addon.py \
             --unixnu ../UniXNU \
-            --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
+            --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
+            --output-addon "$assets/gpuaddon.bin" \
+            --output-trust "$assets/owner-trust.bundle" \
