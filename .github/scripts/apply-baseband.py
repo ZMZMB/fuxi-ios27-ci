@@ -356,6 +356,72 @@ def main():
         dt.write_text(d.replace(old, new, 1), encoding='utf-8')
         print('baseband: devicetree.py emits /baseband')
 
+    # 8. Widen the native code window in XnuPrelink's fileset layout.
+    #
+    # V72's stock Layout places native __TEXT_EXEC immediately after the last
+    # retained kext, leaving only a narrow gap before the original __DATA
+    # mapping.  The baseband archive is -force_load'ed, so its text pushes the
+    # following __KLD past __DATA and Layout aborts with "Native code would
+    # collide with collection data".  Trimming source files cannot help: the
+    # gap is fixed by the original kernelcache, not by our build.
+    #
+    # The bytes below the retained kexts are the old com.apple.kernel text.
+    # That entry is explicitly excluded from the closure, so its mapping is
+    # replaceable (the stock code already overwrites the old __TEXT header in
+    # the __PRELINK_TEXT hole).  Fall back to the start of the root __TEXT_EXEC
+    # when the stock placement no longer fits, and always print the exact
+    # numbers so a future failure is diagnosable without another guess.
+    layout = XNU / 'kits' / 'XnuPrelink' / 'fileset_layout.py'
+    assert layout.is_file(), f'XnuPrelink layout missing: {layout}'
+    layout_text = layout.read_text(encoding='utf-8')
+    old_block = """        code = self.roots['__TEXT_EXEC']
+        end_kept = max([code['va']] + [end for begin, end in self.occupied
+                                      if code['va'] <= begin < code['va'] + code['size']])
+        self.reserve('__TEXT_EXEC', align(end_kept))
+        self.reserve('__KLD', align(self.end('__TEXT_EXEC')))
+        self.reserve('__LAST', self.end('__KLD'))
+        code_end = self.end('__KLD')
+        # The old kernel boot segment and prelink XML are replaceable, provided
+        # no retained kext uses them. Move XML into its own mapping below.
+        if code_end > self.roots['__DATA']['va']:
+            raise ValueError('Native code would collide with collection data')
+"""
+    new_block = """        code = self.roots['__TEXT_EXEC']
+        end_kept = max([code['va']] + [end for begin, end in self.occupied
+                                      if code['va'] <= begin < code['va'] + code['size']])
+        text_size = self.segment('__TEXT_EXEC')['size']
+        kld_size = self.segment('__KLD')['size']
+        data_va = self.roots['__DATA']['va']
+        chosen = None
+        for start in (align(end_kept), align(code['va'])):
+            proposed_end = align(start + text_size) + kld_size
+            overlaps = any(start < e and b < proposed_end for b, e in self.occupied)
+            print('fuxi-layout: start=%#x text=%#x kld=%#x end=%#x data=%#x '
+                  'window=%#x overlap=%s' % (start, text_size, kld_size, proposed_end,
+                  data_va, data_va - start, overlaps), flush=True)
+            if proposed_end <= data_va and not overlaps:
+                chosen = start
+                break
+        if chosen is None:
+            raise ValueError(
+                'Native code would collide with collection data: '
+                'text=%#x kld=%#x end_kept=%#x data=%#x window=%#x' %
+                (text_size, kld_size, end_kept, data_va, data_va - align(end_kept)))
+        print('fuxi-layout: native __TEXT_EXEC at %#x' % chosen, flush=True)
+        self.reserve('__TEXT_EXEC', chosen)
+        self.reserve('__KLD', align(self.end('__TEXT_EXEC')))
+        self.reserve('__LAST', self.end('__KLD'))
+        code_end = self.end('__KLD')
+        # The old kernel boot segment and prelink XML are replaceable, provided
+        # no retained kext uses them. Move XML into its own mapping below.
+"""
+    if 'fuxi-layout' not in layout_text:
+        assert old_block in layout_text, 'fileset_layout.py: Layout.__init__ anchor missing'
+        write(layout, layout_text.replace(old_block, new_block, 1))
+        print('baseband: XnuPrelink layout widened for the baseband archive')
+    else:
+        print('baseband: XnuPrelink layout already patched')
+
 
 if __name__ == '__main__':
     main()
