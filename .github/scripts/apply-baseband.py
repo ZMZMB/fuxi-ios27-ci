@@ -150,7 +150,23 @@ def main():
     assert len(cmd) <= 994, f'kernel_args still too long: {len(cmd)} B'
     assert 'disable-watchdogd=1' in cmd and 'use_contiguous_hint=0' in cmd
 
-    # 6. The ADT builder in the base UniXNU checkout only emits four nodes.
+    # 6. Resolve the diag_resources symbol clash with the stock usb-debug glue.
+    # BootUsbDebugGlue.c (compiled into libQcomXnuUsbDebug.a) supplies a placeholder
+    # fuxi_modem_diag_resources() that just returns 0. The baseband probe now supplies
+    # the real one, so two strong definitions collide at the final kernel link.
+    # Make the stock one weak so the baseband implementation overrides it.
+    glue = TREE / 'package' / 'BootUsbDebugGlue.c'
+    g = glue.read_text(encoding='utf-8')
+    weak_decl = 'unsigned int __attribute__((weak))\nfuxi_modem_diag_resources(void)\n{'
+    strong_decl = 'unsigned int\nfuxi_modem_diag_resources(void)\n{'
+    if strong_decl in g:
+        g = g.replace(strong_decl, weak_decl, 1)
+        write(glue, g)
+        print('baseband: weakened BootUsbDebugGlue fuxi_modem_diag_resources stub')
+    elif weak_decl not in g:
+        raise AssertionError('BootUsbDebugGlue.c: diag_resources definition not found')
+
+    # 7. The ADT builder in the base UniXNU checkout only emits four nodes.
     dt = XNU / 'scripts' / 'unixnu' / 'devicetree.py'
     d = dt.read_text(encoding='utf-8')
     old = "('defaults', 'options', 'product', 'buttons')"
