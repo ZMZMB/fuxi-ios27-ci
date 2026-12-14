@@ -342,14 +342,31 @@ jobs:
           new = '  "qcom-usb-debug=1",\n  "qcom-usb-ctl=1",\n'
           if old not in text:
               raise SystemExit('Expected "usb=1" in board.toml kernel_args')
-          updated = text.replace(old, new, 1)
-          p.write_text(updated)
-          board = tomllib.loads(updated)
-          cmdline = ' '.join(board['payload']['kernel_args'])
-          print(f'usb_debug enabled: kernel_args={len(cmdline)}/1000 B')
+          text = text.replace(old, new, 1)
+          # The 8+256 payload caps the kernel command line at 1000 bytes. Drop
+          # non-essential tuning args, in this order, until it fits again.
+          import re
+          drop = ['cpufreq-boost-max-c=65',
+                  'sched_preemption_disable_debug_mode=0',
+                  '-no_slto_panic',
+                  'interrupt-masked-debug-mode=0']
+          removed = []
+          for item in drop:
+              cmdline = ' '.join(tomllib.loads(text)['payload']['kernel_args'])
+              if len(cmdline) < 1000:
+                  break
+              pat = re.compile(r'[ \t]*"' + re.escape(item) + r'",\n')
+              text2, n = pat.subn('', text, count=1)
+              if n:
+                  text = text2
+                  removed.append(item)
+          p.write_text(text)
+          cmdline = ' '.join(tomllib.loads(text)['payload']['kernel_args'])
+          print('usb_debug enabled: kernel_args=%d/1000 B, dropped=%s' % (len(cmdline), removed))
           if len(cmdline) >= 1000:
-              raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
+              raise SystemExit('kernel_args too long with usb_debug: %d >= 1000' % len(cmdline))
           PY
+          grep -n 'qcom-usb-debug\|qcom-usb-ctl' board.toml
       - name: package-v74
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
