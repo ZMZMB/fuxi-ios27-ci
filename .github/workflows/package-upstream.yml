@@ -173,14 +173,27 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          p = 'board.toml'
-          s = open(p).read()
-          if 'log-wifi=1' not in s and 'gpu-dcvs=1' in s:
-              s = s.replace('gpu-dcvs=1', 'log-wifi=1')
-              open(p, 'w').write(s)
-              print('board.toml: gpu-dcvs=1 -> log-wifi=1')
+          import os, glob
+          # board.toml may live at repo root or be nested; find it, else skip.
+          candidates = ['board.toml'] + glob.glob('**/board.toml', recursive=True)
+          candidates = [c for c in candidates if os.path.isfile(c)]
+          if not candidates:
+              print('board.toml not found; skipping log-wifi injection')
           else:
-              print('board.toml: no change')
+              p = candidates[0]
+              s = open(p).read()
+              if 'log-wifi=1' in s:
+                  print(f'{p}: log-wifi=1 already present')
+              else:
+                  # Preserve gpu-dcvs=1 (the GPU fix must NOT be disabled) and append
+                  # log-wifi=1 right after it so we still get wifi serial frames.
+                  anchor = '  "gpu-dcvs=1",\n'
+                  if anchor in s:
+                      s = s.replace(anchor, anchor + '  "log-wifi=1",\n', 1)
+                      open(p, 'w').write(s)
+                      print(f'{p}: + log-wifi=1 (gpu-dcvs=1 kept)')
+                  else:
+                      print(f'{p}: gpu-dcvs=1 anchor not found; log-wifi=1 NOT injected')
           PY
       - name: tools
         run: |
@@ -678,6 +691,21 @@ jobs:
           python3 scripts/build-fuxi-fpengine.py \
             --cache-dir .cache/unicorn-ios \
             --output "$RUNNER_TEMP/fuxi-fpengine"
+      - name: restore wifi userspace (upstream dropped both files)
+        # build-fuxi-gpu-addon.py invokes scripts/build-wifi-userspace.py when
+        # --wifi is set. Some device refs no longer carry that script or the
+        # wcn7850 manifest; both are present in Mrioosts/UniXNU-fuxi, so fetch
+        # them from there before the gpu-addon step. No-op when already present.
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          set -euo pipefail
+          mkdir -p scripts firmware/wcn7850
+          for f in scripts/build-wifi-userspace.py firmware/wcn7850/manifest.json; do
+            if [ -f "$f" ]; then echo "already present: $f"; continue; fi
+            code=$(curl -fsSL -o "$f" -w '%{http_code}' "https://raw.githubusercontent.com/Mrioosts/UniXNU-fuxi/main/$f")
+            echo "fetched $f (HTTP $code, $(wc -c < "$f") bytes)"
+          done
       - name: gpu addon and owner trust
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
