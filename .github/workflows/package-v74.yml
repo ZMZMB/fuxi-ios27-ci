@@ -154,7 +154,7 @@ jobs:
           if n == 0:
               raise SystemExit('board.toml: text_fixups closing ] not found')
           print('text_fixups: added 4 CommCenter entries')
-          # 2. Replace kernel_args: drop 3 debug=0 params, add 8 baseband params (1000 B budget)
+          # 2. Replace kernel_args: drop debug/watchdog params, add baseband + thermal params (1000 B budget)
           bb_params = [
               'fuxi-modem=15',
               'fuxi-cc=1',
@@ -164,14 +164,20 @@ jobs:
               'sheng-ipa-hw=1',
               'fuxi-ipa-data=1',
               'fuxi-ipa-txstatus=0',
+              # Thermal fix (2026-12-15): 手机发烫+死机根因
+              'thermal-ms=200',        # 200ms 采样 (driver default 可能 500ms+, 太慢)
+              'cpufreq-boost-max-c=60', # 60°C 就限流 (原 65, 更激进)
           ]
           drop_params = [
               'sched_preemption_disable_debug_mode=0',
               'interrupt-masked-debug-mode=0',
               'use_contiguous_hint=0',
               'offline-mobile-graphics-load=1',
+              'disable-watchdogd=1',     # 让看门狗复活！死机自动复位，不用长按电源！
+              'cpufreq-boost-max-c=65',  # 替换为更激进的 60
           ]
           args_new = [a for a in t['payload']['kernel_args'] if a not in drop_params] + bb_params
+          print('thermal fix: -disable-watchdogd +thermal-ms=200 +cpufreq-boost-max-c=60')
           # Replace the entire kernel_args list
           ka_old_pattern = r'(^kernel_args = \[\n)(.*?)(^\])'
           def rebuild_ka(m):
