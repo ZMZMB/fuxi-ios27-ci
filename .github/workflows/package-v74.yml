@@ -159,6 +159,7 @@ jobs:
               'sched_preemption_disable_debug_mode=0',
               'interrupt-masked-debug-mode=0',
               'use_contiguous_hint=0',
+              'offline-mobile-graphics-load=1',
           ]
           args_new = [a for a in t['payload']['kernel_args'] if a not in drop_params] + bb_params
           # Replace the entire kernel_args list
