@@ -210,7 +210,8 @@ jobs:
           # 4. Patch upstream UniXNU devicetree.py: emit /baseband DT node
           # Without this, CommCenter never starts and Settings has no Cellular entry
           import os
-          devicetree_py = '../UniXNU/scripts/unixnu/devicetree.py'
+          ws = os.environ.get('GITHUB_WORKSPACE', '.')
+          devicetree_py = os.path.join(ws, 'UniXNU', 'scripts', 'unixnu', 'devicetree.py')
           if os.path.exists(devicetree_py):
               dt_text = open(devicetree_py).read()
               old_emit = "for name in ('defaults', 'options', 'product', 'buttons'):"
@@ -224,7 +225,7 @@ jobs:
               else:
                   raise SystemExit('devicetree.py: emit list not found!')
           else:
-              raise SystemExit(f'devicetree.py not found at {devicetree_py}! UniXNU checkout order wrong.')
+              raise SystemExit(f'devicetree.py not found at {devicetree_py}!')
           PY
           echo 'baseband overlay installed: 44 sources + 2 patches + series + board.toml (CommCenter fixups + baseband DT + 8 kernel_args)'
       # UniXNU already checked out above, skip duplicate
