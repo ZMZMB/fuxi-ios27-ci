@@ -121,14 +121,18 @@ jobs:
           import sys
           p = sys.argv[1]
           text = open(p).read()
-          anchor = 'fuxi-vmm-present-proc-filter.patch\n'
-          insert = anchor + 'fuxi-baseband-fw-mount.patch\n'
-          if anchor in text and 'fuxi-baseband-fw-mount.patch' not in text:
-              text = text.replace(anchor, insert, 1)
+          # CRITICAL: fuxi-baseband-fw-mount.patch touches kern_exec.c:8738, which
+          # is also touched by UniXNU kernel patches/xnu-12377/native-dt-panic-region.patch.
+          # If we insert fw-mount BEFORE native-dt-panic-region.patch (which runs during
+          # the second "== kernel:" replay on XNU source), the context line numbers
+          # shift and native-dt-panic-region fails. So fw-mount must be LAST in series
+          # — applied only after all XNU kernel patches have been replayed cleanly.
+          if 'fuxi-baseband-fw-mount.patch' not in text:
+              text = text.rstrip() + '\nfuxi-baseband-fw-mount.patch\n'
               open(p, 'w').write(text)
-              print('series: added fuxi-baseband-fw-mount.patch')
+              print('series: appended fuxi-baseband-fw-mount.patch at TAIL (avoid kern_exec.c conflict with native-dt-panic-region.patch)')
           else:
-              print('series: already has fw-mount or anchor missing')
+              print('series: already has fw-mount')
           PY
           fi
           echo '--- patch board.toml: CommCenter fixups + baseband DT + kernel_args ---'
