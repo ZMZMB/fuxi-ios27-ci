@@ -64,15 +64,18 @@ jobs:
           rm -rf UniXNU-fuxi
           git init -q UniXNU-fuxi
           git -C UniXNU-fuxi remote add origin "https://github.com/$repo.git"
-          # --depth 1 cannot fetch arbitrary commit SHAs (only branch/tag heads).
-          # Detect hex-only ref (commit sha) and drop shallow flag.
+          # Git fetch can only fetch branch/tag refs directly, not commit SHAs.
+          # Strategy: fetch the main branch (with enough history to cover the target commit),
+          # then reset/checkout to the desired ref (which may be a commit SHA).
           if echo "$ref" | grep -qE '^[0-9a-f]{7,40}$'; then
-            echo "  -> commit SHA detected, using full fetch"
-            git -C UniXNU-fuxi fetch -q origin "$ref"
+            echo "  -> commit SHA detected, fetching main then checking out $ref"
+            # Need sufficient history to find this commit; fetch with --deepen=2000
+            git -C UniXNU-fuxi fetch -q --deepen=2000 origin main
+            git -C UniXNU-fuxi checkout -q "$ref"
           else
             git -C UniXNU-fuxi fetch -q --depth 1 origin "$ref"
+            git -C UniXNU-fuxi checkout -q FETCH_HEAD
           fi
-          git -C UniXNU-fuxi checkout -q FETCH_HEAD
           echo "head: $(git -C UniXNU-fuxi rev-parse --short HEAD)"
           chmod +x UniXNU-fuxi/scripts/*.sh UniXNU-fuxi/scripts/*.py 2>/dev/null || true
           python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
