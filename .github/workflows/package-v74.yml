@@ -88,7 +88,9 @@ jobs:
           grep -q "void fuxi_wifi_display_power" "$D/package/WifiNet.cpp"
           ! grep -q "class IONetworkStack : public IOService" "$D/package/WifiNet.cpp"
           grep -q "fuxi_network_stack_probe" "$D/package/WifiNet.cpp"
-          echo 'wifi-v73 join state machine installed; 650 native audio untouched'
+          grep -q -- '-Os' "$D/scripts/build-ath12k-wifi.py"
+          ! grep -q -- '-O2' "$D/scripts/build-ath12k-wifi.py"
+          echo 'wifi-v73 join state machine installed; Ath12k -Os layout guard; 650 native audio untouched'
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
