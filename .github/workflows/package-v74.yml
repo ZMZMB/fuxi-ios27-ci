@@ -91,6 +91,116 @@ jobs:
           grep -q -- '-Os' "$D/scripts/build-ath12k-wifi.py"
           ! grep -q -- '-O2' "$D/scripts/build-ath12k-wifi.py"
           echo 'wifi-v73 join state machine installed; Ath12k -Os layout guard; 650 native audio untouched'
+      - name: install baseband overlay (11/11 bring-up)
+        run: |
+          set -euo pipefail
+          O=ci/overlay/baseband
+          D=UniXNU-fuxi
+          echo '--- install 44 baseband kernel sources ---'
+          ls "$O/package/" | wc -l
+          install -m 0644 "$O/package/"* "$D/package/"
+          echo '--- install 2 baseband XNU patches ---'
+          install -m 0644 "$O/patches/xnu/"*.patch "$D/patches/xnu/"
+          echo '--- verify key files ---'
+          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h patches/xnu/fuxi-baseband-fw-mount.patch; do
+            [ -f "$D/$f" ] || { echo "MISSING: $D/$f"; exit 1; }
+          done
+          echo '--- patch patches/xnu/series ---'
+          if ! grep -q 'fuxi-baseband-fw-mount.patch' "$D/patches/xnu/series"; then
+            python3 - "$D/patches/xnu/series" <<'PY'
+          import sys
+          p = sys.argv[1]
+          text = open(p).read()
+          anchor = 'fuxi-vmm-present-proc-filter.patch\n'
+          insert = anchor + 'fuxi-baseband-fw-mount.patch\n'
+          if anchor in text and 'fuxi-baseband-fw-mount.patch' not in text:
+              text = text.replace(anchor, insert, 1)
+              open(p, 'w').write(text)
+              print('series: added fuxi-baseband-fw-mount.patch')
+          else:
+              print('series: already has fw-mount or anchor missing')
+          PY
+          fi
+          echo '--- patch board.toml: CommCenter fixups + baseband DT + kernel_args ---'
+          python3 - "$D/board.toml" <<'PY'
+          import sys, tomllib, re
+          p = sys.argv[1]
+          text = open(p).read()
+          orig_text = text
+          t = tomllib.loads(text)
+          # 1. Add 4 CommCenter text_fixups before the closing ']' of text_fixups list
+          comm_center_fixups = '''
+            # Baseband (2026-12-11): CommCenter handleiRatChanged kiRatTypeData guard
+            "CommCenter,8e1dc,68040034,1f2003d5",
+            # Baseband: triggeriRatChangeEvent transport override re-sends every appType
+            "CommCenter,c8c63c,20040054,1f2003d5",
+            # Baseband: Internet PDP postponement guards never block (no Apple ticket)
+            "CommCenter,93504,80000034,04000014",
+            "CommCenter,96390,80000034,04000014",'''
+          # Insert before the closing ] of text_fixups
+          text, n = re.subn(r'(^text_fixups = \[[\s\S]*?)(\n\])',
+                            lambda m: m.group(1) + comm_center_fixups + '\n' + m.group(2),
+                            text, count=1, flags=re.MULTILINE)
+          if n == 0:
+              raise SystemExit('board.toml: text_fixups closing ] not found')
+          print('text_fixups: added 4 CommCenter entries')
+          # 2. Replace kernel_args: drop 3 debug=0 params, add 8 baseband params (1000 B budget)
+          bb_params = [
+              'fuxi-modem=15',
+              'fuxi-cc=1',
+              'sheng-ipa-fw=1',
+              'fuxi-ipa-hs=1',
+              'fuxi-ipa-smp2p=1',
+              'sheng-ipa-hw=1',
+              'fuxi-ipa-data=1',
+              'fuxi-ipa-txstatus=0',
+          ]
+          drop_params = [
+              'sched_preemption_disable_debug_mode=0',
+              'interrupt-masked-debug-mode=0',
+              'use_contiguous_hint=0',
+          ]
+          args_new = [a for a in t['payload']['kernel_args'] if a not in drop_params] + bb_params
+          # Replace the entire kernel_args list
+          ka_old_pattern = r'(^kernel_args = \[\n)(.*?)(^\])'
+          def rebuild_ka(m):
+              header = m.group(1)
+              # Build new entries
+              entries = ''
+              for a in args_new:
+                  entries += f'  "{a}",\n'
+              return header + entries + ']'
+          text, n = re.subn(ka_old_pattern, rebuild_ka, text, count=1, flags=re.MULTILINE | re.DOTALL)
+          if n == 0:
+              raise SystemExit('board.toml: kernel_args block not found')
+          # Verify budget
+          cmdline = ' '.join(args_new)
+          print(f'kernel_args: {len(args_new)} params, cmdline={len(cmdline)}/1000 B')
+          if len(cmdline) > 1000:
+              raise SystemExit(f'kernel_args OVER budget: {len(cmdline)} > 1000')
+          if len(cmdline) < 990:
+              print(f'WARNING: kernel_args under budget ({len(cmdline)}), room for more')
+          # 3. Add [adt.baseband.*] sections before [adt.buttons.string]
+          bb_dt = '''
+          # Baseband device tree node (Apple's Mav25 chipset, Apple iOS 27 v57ap DT values verbatim)
+          [adt.baseband.string]
+          device_type = "baseband"
+          compatible = "baseband,n41"
+          [adt.baseband.u32]
+          class = 3
+          "default-options" = 4
+          [adt.baseband.bytes]
+          config = "fa000000f401000000000000e8030000640000006400000000000000000000000000000064000000"
+          '''
+          if '[adt.baseband.string]' not in text:
+              text, n2 = re.subn(r'(^\[adt\.buttons\.string\])', bb_dt + '\n' + r'\1', text, count=1, flags=re.MULTILINE)
+              if n2 == 0:
+                  raise SystemExit('board.toml: [adt.buttons.string] anchor not found')
+              print('adt.baseband: added 3 DT sections')
+          open(p, 'w').write(text)
+          print('board.toml: all baseband changes applied')
+          PY
+          echo 'baseband overlay installed: 44 sources + 2 patches + series + board.toml (CommCenter fixups + baseband DT + 8 kernel_args)'
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/UniXNU
