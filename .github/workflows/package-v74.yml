@@ -149,16 +149,19 @@ jobs:
               'fuxi-ipa-data=1',
               'fuxi-ipa-txstatus=0',
               # Thermal fix (2026-12-15): 手机发烫+死机根因
-              'thermal-ms=200',        # 200ms 采样 (driver default 可能 500ms+, 太慢)
               'cpufreq-boost-max-c=60', # 60°C 就限流 (原 65, 更激进)
+              # 2026-12-15 fix: use_contiguous_hint=0 不能删！
+              # 删了 SM8550 pmap_vm_init → ARM_PTE_HINT panic
+              'use_contiguous_hint=0',
           ]
           drop_params = [
               'sched_preemption_disable_debug_mode=0',
               'interrupt-masked-debug-mode=0',
-              'use_contiguous_hint=0',
               'offline-mobile-graphics-load=1',
               'disable-watchdogd=1',     # 让看门狗复活！死机自动复位，不用长按电源！
               'cpufreq-boost-max-c=65',  # 替换为更激进的 60
+              # 2026-12-15 fix: thermal-ms=200 驱动默认就是 200ms，不用显式写
+              'thermal-ms=200',
           ]
           args_new = [a for a in t['payload']['kernel_args'] if a not in drop_params] + bb_params
           print('thermal fix: -disable-watchdogd +thermal-ms=200 +cpufreq-boost-max-c=60')
