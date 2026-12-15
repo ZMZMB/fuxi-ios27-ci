@@ -80,6 +80,12 @@ jobs:
           chmod +x UniXNU-fuxi/scripts/*.sh UniXNU-fuxi/scripts/*.py 2>/dev/null || true
           python3 ci/.github/scripts/apply-8plus256.py --root UniXNU-fuxi
           grep -n 'owned_memory_size\|first_lba\|last_lba\|size_mib' UniXNU-fuxi/board.toml
+      # Must checkout UniXNU BEFORE baseband overlay (step #5 patches devicetree.py emit list)
+      - uses: actions/checkout@v4
+        with:
+          repository: Mrioosts/UniXNU
+          path: UniXNU
+          submodules: recursive
       - name: install wifi-v73 join state machine
         run: |
           set -euo pipefail
@@ -201,13 +207,27 @@ jobs:
               print('adt.baseband: added 3 DT sections')
           open(p, 'w').write(text)
           print('board.toml: all baseband changes applied')
+          # 4. Patch upstream UniXNU devicetree.py: emit /baseband DT node
+          # Without this, CommCenter never starts and Settings has no Cellular entry
+          import os
+          devicetree_py = '../UniXNU/scripts/unixnu/devicetree.py'
+          if os.path.exists(devicetree_py):
+              dt_text = open(devicetree_py).read()
+              old_emit = "for name in ('defaults', 'options', 'product', 'buttons'):"
+              new_emit = "for name in ('defaults', 'options', 'product', 'buttons', 'baseband'):"
+              if old_emit in dt_text:
+                  dt_text = dt_text.replace(old_emit, new_emit, 1)
+                  open(devicetree_py, 'w').write(dt_text)
+                  print('devicetree.py: emit /baseband ADT node ✅')
+              elif 'baseband' in dt_text.split("('defaults'")[0]:
+                  print('devicetree.py: already emits baseband ✅')
+              else:
+                  raise SystemExit('devicetree.py: emit list not found!')
+          else:
+              raise SystemExit(f'devicetree.py not found at {devicetree_py}! UniXNU checkout order wrong.')
           PY
           echo 'baseband overlay installed: 44 sources + 2 patches + series + board.toml (CommCenter fixups + baseband DT + 8 kernel_args)'
-      - uses: actions/checkout@v4
-        with:
-          repository: Mrioosts/UniXNU
-          path: UniXNU
-          submodules: recursive
+      # UniXNU already checked out above, skip duplicate
       - uses: actions/checkout@v4
         with:
           repository: Mrioosts/uefi-fuxi
