@@ -109,32 +109,12 @@ jobs:
           echo '--- install 44 baseband kernel sources ---'
           ls "$O/package/" | wc -l
           install -m 0644 "$O/package/"* "$D/package/"
-          echo '--- install 2 baseband XNU patches ---'
+          echo '--- install 1 baseband XNU patch (fw-mount REMOVED: coachz_baseband.cpp does firmware mount, avoids kern_exec.c conflict with UniXNU native-dt-panic-region.patch) ---'
           install -m 0644 "$O/patches/xnu/"*.patch "$D/patches/xnu/"
           echo '--- verify key files ---'
-          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h patches/xnu/fuxi-baseband-fw-mount.patch; do
+          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h; do
             [ -f "$D/$f" ] || { echo "MISSING: $D/$f"; exit 1; }
           done
-          echo '--- patch patches/xnu/series ---'
-          if ! grep -q 'fuxi-baseband-fw-mount.patch' "$D/patches/xnu/series"; then
-            python3 - "$D/patches/xnu/series" <<'PY'
-          import sys
-          p = sys.argv[1]
-          text = open(p).read()
-          # CRITICAL: fuxi-baseband-fw-mount.patch touches kern_exec.c:8738, which
-          # is also touched by UniXNU kernel patches/xnu-12377/native-dt-panic-region.patch.
-          # If we insert fw-mount BEFORE native-dt-panic-region.patch (which runs during
-          # the second "== kernel:" replay on XNU source), the context line numbers
-          # shift and native-dt-panic-region fails. So fw-mount must be LAST in series
-          # — applied only after all XNU kernel patches have been replayed cleanly.
-          if 'fuxi-baseband-fw-mount.patch' not in text:
-              text = text.rstrip() + '\nfuxi-baseband-fw-mount.patch\n'
-              open(p, 'w').write(text)
-              print('series: appended fuxi-baseband-fw-mount.patch at TAIL (avoid kern_exec.c conflict with native-dt-panic-region.patch)')
-          else:
-              print('series: already has fw-mount')
-          PY
-          fi
           echo '--- patch board.toml: CommCenter fixups + baseband DT + kernel_args ---'
           python3 - "$D/board.toml" <<'PY'
           import sys, tomllib, re
