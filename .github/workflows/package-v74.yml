@@ -34,9 +34,9 @@ on:
         type: string
         default: "Mrioosts/UniXNU-fuxi"
       ref:
-        description: "Device tree ref (branch, tag or sha). Empty = main"
+        description: "Device tree ref (branch, tag or sha). Empty = main. Pinned to 6229f234a9 (2026-12-15T02:35:12Z) — latest commit where native-dt-panic-region.patch applies to kern_exec.c:8738 without conflict"
         type: string
-        default: ""
+        default: "6229f234a9"
 
 permissions:
   contents: read
