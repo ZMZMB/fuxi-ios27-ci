@@ -396,7 +396,7 @@ jobs:
           python3 scripts/build-fuxi-redwood-anisetted.py \
             --cache-dir .cache/redwood-anisette \
             --output "$RUNNER_TEMP/fuxi-anisetted"
-      - name: appleid overlay (Mac relay IP fix)
+      - name: appleid overlay (Mac relay IP fix) + fpengine scripts
         run: |
           if [ -f ci/overlay/appleid/package/FuxiAppleID.mm ]; then
             install -m 0644 ci/overlay/appleid/package/FuxiAppleID.mm UniXNU-fuxi/package/FuxiAppleID.mm
@@ -404,6 +404,15 @@ jobs:
             grep -n "192.168" UniXNU-fuxi/package/FuxiAppleID.mm
           else
             echo "no appleid overlay, keeping upstream"
+          fi
+          # fpengine build scripts + source (from Kerfand/SadNut repo, missing from Mrioosts fork)
+          if [ -d ci/overlay/fuxi-scripts ]; then
+            install -m 0755 ci/overlay/fuxi-scripts/extract-fp-engines.py UniXNU-fuxi/scripts/extract-fp-engines.py
+            install -m 0755 ci/overlay/fuxi-scripts/build-fuxi-fpengine.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py
+            install -m 0755 ci/overlay/fuxi-scripts/build-fuxi-gpu-addon.py UniXNU-fuxi/scripts/build-fuxi-gpu-addon.py
+            install -m 0644 ci/overlay/fuxi-scripts/fuxi-fpengine.mm UniXNU-fuxi/package/fuxi-fpengine.mm
+            echo "fpengine scripts overlay installed"
+            ls -la UniXNU-fuxi/scripts/extract-fp-engines.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py UniXNU-fuxi/scripts/build-fuxi-gpu-addon.py UniXNU-fuxi/package/fuxi-fpengine.mm
           fi
       - name: check CoreADI fp-engines config
         id: fp-engines-check
