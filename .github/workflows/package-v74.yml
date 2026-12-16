@@ -409,10 +409,9 @@ jobs:
           if [ -d ci/overlay/fuxi-scripts ]; then
             install -m 0755 ci/overlay/fuxi-scripts/extract-fp-engines.py UniXNU-fuxi/scripts/extract-fp-engines.py
             install -m 0755 ci/overlay/fuxi-scripts/build-fuxi-fpengine.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py
-            install -m 0755 ci/overlay/fuxi-scripts/build-fuxi-gpu-addon.py UniXNU-fuxi/scripts/build-fuxi-gpu-addon.py
             install -m 0644 ci/overlay/fuxi-scripts/fuxi-fpengine.mm UniXNU-fuxi/package/fuxi-fpengine.mm
             echo "fpengine scripts overlay installed"
-            ls -la UniXNU-fuxi/scripts/extract-fp-engines.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py UniXNU-fuxi/scripts/build-fuxi-gpu-addon.py UniXNU-fuxi/package/fuxi-fpengine.mm
+            ls -la UniXNU-fuxi/scripts/extract-fp-engines.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py UniXNU-fuxi/package/fuxi-fpengine.mm
           fi
       - name: check CoreADI fp-engines config
         id: fp-engines-check
