@@ -410,11 +410,14 @@ jobs:
             install -m 0755 ci/overlay/fuxi-scripts/extract-fp-engines.py UniXNU-fuxi/scripts/extract-fp-engines.py
             install -m 0755 ci/overlay/fuxi-scripts/build-fuxi-fpengine.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py
             install -m 0644 ci/overlay/fuxi-scripts/fuxi-fpengine.mm UniXNU-fuxi/package/fuxi-fpengine.mm
+            # SadNut build-appleid-userspace.py has fpengine stage logic; overlay + patch for compat
+            install -m 0755 ci/overlay/fuxi-scripts/build-appleid-userspace.py UniXNU-fuxi/scripts/build-appleid-userspace.py
+            python3 ci/overlay/fuxi-scripts/patch-appleid-anisetted.py UniXNU-fuxi/scripts/build-appleid-userspace.py
             # Patch Mrioosts gpu-addon.py to accept --fpengine-bin / --fp-engines-dir
             if [ -f ci/overlay/fuxi-scripts/patch-gpu-addon-fpengine.py ]; then
               python3 ci/overlay/fuxi-scripts/patch-gpu-addon-fpengine.py UniXNU-fuxi/scripts/build-fuxi-gpu-addon.py
             fi
-            echo "fpengine scripts overlay installed + gpu-addon patched"
+            echo "fpengine/appleid scripts overlay installed + patched"
           fi
       - name: check CoreADI fp-engines config
         id: fp-engines-check
