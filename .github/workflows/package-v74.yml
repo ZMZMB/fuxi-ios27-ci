@@ -146,7 +146,7 @@ jobs:
           print('text_fixups: added 4 CommCenter entries')
           # 2. Replace kernel_args: drop debug/watchdog params, add baseband + thermal params (1000 B budget)
           bb_params = [
-              'fuxi-modem=15',
+              'fuxi-modem=1',
               'fuxi-cc=1',
               'sheng-ipa-fw=1',
               'fuxi-ipa-hs=1',
