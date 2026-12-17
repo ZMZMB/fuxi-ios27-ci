@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 REQUIRED = ('libCoreADI.so', 'libstoreapi.so')
-OPTIONAL = ('libCoreFP.so',)
+OPTIONAL = ('libCoreFP.so', 'libCoreLSKD.so')
 WANTED = set(REQUIRED) | set(OPTIONAL)
 
 

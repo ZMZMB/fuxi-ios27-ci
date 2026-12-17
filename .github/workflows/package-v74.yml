@@ -160,6 +160,8 @@ jobs:
               'fuxi-ipa-txstatus=0',
               # Thermal fix (2026-12-15): 手机发烫+死机根因
               'cpufreq-boost-max-c=60', # 60°C 就限流 (原 65, 更激进)
+              # Freeze fix (2026-12-17): Venus 硬解挂死 -> 软解。与 -no_slto_panic 等长互换
+              'sheng-video=0',
           ]
           drop_params = [
               'sched_preemption_disable_debug_mode=0',
@@ -170,6 +172,8 @@ jobs:
               # 2026-12-15 fix: use_contiguous_hint=0 保留原始！
               # SM8550 pmap_vm_init → ARM_PTE_HINT panic 根因
               'kt_fixed_zones=120',      # 非关键，删了腾 16B 让 use_contiguous_hint=0 留着
+              # 腾预算给 sheng-video=0（防 Venus 硬解卡死）
+              '-no_slto_panic',
           ]
           args_new = [a for a in t['payload']['kernel_args'] if a not in drop_params] + bb_params
           print('thermal fix: -disable-watchdogd +thermal-ms=200 +cpufreq-boost-max-c=60')
@@ -415,7 +419,7 @@ jobs:
             # Patch Mrioosts build-appleid-userspace.py to add fpengine codesign + launchd stage
             # (Mrioosts 版有 anisette stage 但缺 fpengine，SadNut 版有 fpengine 但缺 anisette — patch 合并两者)
             python3 ci/overlay/fuxi-scripts/patch-appleid-fpengine.py UniXNU-fuxi/scripts/build-appleid-userspace.py
-            echo "fpengine scripts overlay + both gpu-addon and appleid patched (anisette ✅ + fpengine ✅)"
+            echo "fpengine scripts overlay patched (fpengine owns :6969; anisetted job skipped)"
           fi
       - name: check CoreADI fp-engines config
         id: fp-engines-check
@@ -466,8 +470,10 @@ jobs:
           if [ -n "${{ inputs.absinthe_relay }}" ]; then
             extra+=(--absinthe-relay "${{ inputs.absinthe_relay }}")
           fi
-          if [ -f "$RUNNER_TEMP/fuxi-anisetted" ]; then
+          if [ -f "$RUNNER_TEMP/fuxi-anisetted" ] && [ ! -f "$RUNNER_TEMP/fuxi-fpengine" ]; then
             extra+=(--anisetted-bin "$RUNNER_TEMP/fuxi-anisetted")
+          elif [ -f "$RUNNER_TEMP/fuxi-anisetted" ]; then
+            echo "skip --anisetted-bin: fpengine owns :6969 (port conflict)"
           fi
           if [ -f "$RUNNER_TEMP/fuxi-fpengine" ] && [ -d "$RUNNER_TEMP/fp-engines" ]; then
             extra+=(--fpengine-bin "$RUNNER_TEMP/fuxi-fpengine" --fp-engines-dir "$RUNNER_TEMP/fp-engines")

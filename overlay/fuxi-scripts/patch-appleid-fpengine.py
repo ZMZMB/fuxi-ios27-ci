@@ -29,10 +29,16 @@ old_block = """        job_path = daemons_dir / 'org.unixnu.fuxi.anisetted.plist
 
     report = {"""
 
-new_block = """        job_path = daemons_dir / 'org.unixnu.fuxi.anisetted.plist'
-        job_path.write_bytes(plistlib.dumps(job))
-        directories['daemons'] = 'daemons'
-        files['daemons/org.unixnu.fuxi.anisetted.plist'] = hashlib.sha256(job_path.read_bytes()).hexdigest()
+new_block = """        # fpengine owns 127.0.0.1:6969 (unicorn anisette JSON). anisetted binds the
+        # same port; both KeepAlive -> bind EADDRINUSE -> crash-loop ("Too many
+        # corpses") -> system collapse. Skip anisetted job whenever fpengine is staged.
+        if args.fpengine_bin is None:
+            job_path = daemons_dir / 'org.unixnu.fuxi.anisetted.plist'
+            job_path.write_bytes(plistlib.dumps(job))
+            directories['daemons'] = 'daemons'
+            files['daemons/org.unixnu.fuxi.anisetted.plist'] = hashlib.sha256(job_path.read_bytes()).hexdigest()
+        else:
+            print('skip anisetted launchd job: fpengine owns :6969')
 
     # FairPlay / CoreADI fpengine stage (injected from SadNut/Kerfand)
     if args.fpengine_bin is not None:
@@ -101,4 +107,4 @@ src = src.replace(old_block, new_block)
 with open(path, 'w') as f:
     f.write(src)
 
-print("OK: build-appleid-userspace.py patched — anisette + fpengine both present")
+print("OK: build-appleid-userspace.py patched — fpengine owns :6969 (anisetted job skipped when fpengine present)")
