@@ -51,7 +51,10 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    # macos-26 (2025 label) has tiny capacity; two runs sat queued 15min and
+    # were culled with 0 steps. macos-15 arm64 ships the same Xcode 26.3 +
+    # iOS 26 SDK + /opt/homebrew, and the kernel targets iphoneos 17.0.
+    runs-on: macos-15
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
