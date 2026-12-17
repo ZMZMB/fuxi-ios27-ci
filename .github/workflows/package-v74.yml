@@ -116,8 +116,8 @@ jobs:
           set -euo pipefail
           O=ci/overlay/baseband
           D=UniXNU-fuxi
-          echo '--- install 55 baseband+input kernel sources ---'
-          ls "$O/package/" | wc -l   # expect 55
+          echo '--- install 56 baseband+input kernel sources ---'
+          ls "$O/package/" | wc -l   # expect 56
           install -m 0644 "$O/package/"* "$D/package/"
           echo '--- install 1 baseband XNU patch (fw-mount REMOVED: coachz_baseband.cpp does firmware mount, avoids kern_exec.c conflict with UniXNU native-dt-panic-region.patch) ---'
           install -m 0644 "$O/patches/xnu/"*.patch "$D/patches/xnu/"
@@ -127,7 +127,7 @@ jobs:
           grep -q 'FuxiModemProbe.cpp' "$D/scripts/build-fuxi-touch-hid-27.py"
           grep -q 'modem_objects' "$D/scripts/build-fuxi-touch-hid-27.py"
           echo '--- verify key files ---'
-          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h package/FuxiAdspFirmware.h package/FuxiRscLayout.h package/QcomMdt.h package/QcomMdt.c package/FatVolume.h package/FatVolume.c scripts/build-fuxi-touch-hid-27.py; do
+          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h package/FuxiAdspFirmware.h package/FuxiRscLayout.h package/QcomMdt.h package/QcomMdt.c package/FatVolume.h package/FatVolume.c package/BootUsbDebugGlue.c scripts/build-fuxi-touch-hid-27.py; do
             [ -f "$D/$f" ] || { echo "MISSING: $D/$f"; exit 1; }
           done
           grep -q 'native_fuxi_modem_probe' "$D/package/HidInputProbe.cpp"
@@ -136,6 +136,7 @@ jobs:
           grep -q 'mdt_size' "$D/package/QcomMdt.h"
           grep -q 'fat_list' "$D/package/FatVolume.h"
           grep -q 'FatEntry' "$D/package/FatVolume.h"
+          grep -q 'weak)) unsigned int' "$D/package/BootUsbDebugGlue.c"
           grep -q 'NOT heavy framing' "$D/package/ThermalPolicy.h"
           grep -q 'primeFramePct = 55' "$D/package/CpuFreqProbe.cpp"
           grep -q 'gpu-dcvs-boost-ms", 120)' "$D/package/GpuPowerProbe.cpp"
