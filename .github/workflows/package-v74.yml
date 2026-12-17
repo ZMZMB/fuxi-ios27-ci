@@ -116,7 +116,7 @@ jobs:
           set -euo pipefail
           O=ci/overlay/baseband
           D=UniXNU-fuxi
-          echo '--- install 44 baseband kernel sources ---'
+          echo '--- install 46 baseband+input kernel sources ---'
           ls "$O/package/" | wc -l
           install -m 0644 "$O/package/"* "$D/package/"
           echo '--- install 1 baseband XNU patch (fw-mount REMOVED: coachz_baseband.cpp does firmware mount, avoids kern_exec.c conflict with UniXNU native-dt-panic-region.patch) ---'
@@ -150,7 +150,7 @@ jobs:
           print('text_fixups: added 4 CommCenter entries')
           # 2. Replace kernel_args: drop debug/watchdog params, add baseband + thermal params (1000 B budget)
           bb_params = [
-              'fuxi-modem=1',
+              'fuxi-modem=15',
               'fuxi-cc=1',
               'sheng-ipa-fw=1',
               'fuxi-ipa-hs=1',
@@ -159,7 +159,6 @@ jobs:
               'fuxi-ipa-data=1',
               'fuxi-ipa-txstatus=0',
               # Thermal fix (2026-12-15): 手机发烫+死机根因
-              'cpufreq-boost-max-c=60', # 60°C 就限流 (原 65, 更激进)
               # Freeze fix (2026-12-17): Venus 硬解挂死 -> 软解。与 -no_slto_panic 等长互换
               'sheng-video=0',
           ]
@@ -235,7 +234,7 @@ jobs:
           else:
               raise SystemExit(f'devicetree.py not found at {devicetree_py}!')
           PY
-          echo 'baseband overlay installed: 44 sources + 2 patches + series + board.toml (CommCenter fixups + baseband DT + 8 kernel_args)'
+          echo 'baseband overlay installed: 46 sources + 2 patches + series + board.toml (CommCenter fixups + baseband DT + kernel_args)'
       # UniXNU already checked out above, skip duplicate
       - uses: actions/checkout@v4
         with:
