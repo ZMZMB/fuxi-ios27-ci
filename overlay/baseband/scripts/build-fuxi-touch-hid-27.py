@@ -150,7 +150,9 @@ def compile_from_record(rec, src, dst, extra=(), is_cpp=True):
         elif not value.startswith('-W'):
             cmd.append(value)
         i += 1
-    cmd += ['-Os', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only']
+    # round 70 (ios-fuxi verbatim): -Oz for every board object; the iris VPU code (~100 KiB)
+    # no longer fits below the collection data at -O2/-Os.
+    cmd += ['-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only']
     if is_cpp:
         cmd += ['-Wno-c99-designator', '-Wno-reorder-init-list',
                 '-Wno-deprecated-enum-enum-conversion', '-Wno-unnecessary-virtual-specifier']
@@ -390,10 +392,10 @@ def main():
         str(iris), str(OUT / 'qcom-iris'), '--tree', str(ROOT)], timeout=3600, text=True).splitlines() if line.startswith('OBJ ')]
     plat = ROOT / 'kits/Sm8550Platform'
     for stem in ('Sm8550VideoCc', 'Sm8550AppsSmmu'):
-        compile_from_record(c_rec, plat / (stem + '.c'), OUT / (stem + '.o'), extra=['-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os'], is_cpp=False)
+        compile_from_record(c_rec, plat / (stem + '.c'), OUT / (stem + '.o'), extra=['-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Oz'], is_cpp=False)
         video_objects.append(OUT / (stem + '.o'))
     iris_inc = ['-I', pkg, '-I', iris / 'include', '-I', iris / 'kernel', '-I', iris / 'shim', '-I', iris / 'deps/linux/drivers/media/platform/qcom/iris',
-                '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os']
+                '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Oz']
     for src in (pkg / 'VideoProbe.cpp', pkg / 'VideoToolboxProbe.cpp', iris / 'kernel/IrisMedia.cpp', iris / 'kernel/VtHost.cpp', iris / 'kernel/VtParavirt.cpp'):
         compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc, is_cpp=True)
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',

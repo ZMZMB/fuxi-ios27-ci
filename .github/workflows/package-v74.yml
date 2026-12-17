@@ -140,6 +140,7 @@ jobs:
           grep -q 'NOT heavy framing' "$D/package/ThermalPolicy.h"
           grep -q 'primeFramePct = 55' "$D/package/CpuFreqProbe.cpp"
           grep -q 'gpu-dcvs-boost-ms", 120)' "$D/package/GpuPowerProbe.cpp"
+          grep -qF "cmd += ['-Oz', '-Wall'" "$D/scripts/build-fuxi-touch-hid-27.py"   # iris VPU budget: all board TUs -Oz
           echo '--- patch board.toml: CommCenter fixups + baseband DT + kernel_args ---'
           python3 - "$D/board.toml" <<'PY'
           import sys, tomllib, re
