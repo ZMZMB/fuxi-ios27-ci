@@ -582,7 +582,16 @@ jobs:
           drop = ['interrupt-masked-debug-mode=0',
                   'cpufreq-boost-max-c=65',
                   '-no_slto_panic',
-                  'sched_preemption_disable_debug_mode=0']
+                  'sched_preemption_disable_debug_mode=0',
+                  # 2026-12-17: baseband step already removed the four above, so
+                  # usb_debug used to land at 1010/1000 with dropped=[]. These
+                  # extras free >=10 B without touching sheng-video / baseband /
+                  # thermal args.
+                  'fuxi-ipa-txstatus=0',
+                  'log-wifi=1',
+                  'vsync=60',
+                  'lite=1',
+                  'gpu-dcvs=1']
           removed = []
           for item in drop:
               cmdline = ' '.join(tomllib.loads(text)['payload']['kernel_args'])
