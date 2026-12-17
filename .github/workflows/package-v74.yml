@@ -249,7 +249,24 @@ jobs:
           else:
               raise SystemExit(f'devicetree.py not found at {devicetree_py}!')
           PY
-          echo 'baseband overlay installed: 55 sources + 1 build script + patches + board.toml (modem TUs now compiled)'
+          # Instrument the prelink layout budget error with exact numbers (run 50034254479
+          # overflowed silently). find-based so it covers kits/XnuPrelink and any copies.
+          python3 - <<'PY'
+          import pathlib
+          old = "raise ValueError('Native code would collide with collection data')"
+          new = ("import sys; print('LAYOUT-OVERSHOOT code_end=%#x data_va=%#x end_kept=%#x text_exec_used=%#x kld_used=%#x text_exec_place=%#x'"
+                 " % (code_end, self.roots['__DATA']['va'], end_kept, self.used('__TEXT_EXEC'), self.used('__KLD'), self.placements['__TEXT_EXEC']), file=sys.stderr); "
+                 "raise ValueError('Native code would collide with collection data')")
+          hit = 0
+          for p in pathlib.Path('UniXNU').rglob('fileset_layout.py'):
+              t = p.read_text()
+              if old in t:
+                  p.write_text(t.replace(old, new, 1))
+                  hit += 1
+                  print('layout instrumented:', p)
+          print('layout instrumentation files:', hit)
+          PY
+          echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
       - uses: actions/checkout@v4
         with:

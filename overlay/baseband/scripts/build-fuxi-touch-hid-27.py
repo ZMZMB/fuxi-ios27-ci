@@ -421,7 +421,10 @@ def main():
     # Baseband (Stage 7: iOS 17 Kerfand ceb99ca FuxiModem + fuxi_ipa + COACHZ bridge).
     # 2026-12-17: the Mrioosts tree never compiled these TUs, so HidInputProbe's call to
     # native_fuxi_modem_probe dead-failed to link (run 50005168698: Undefined symbol).
-    # Ported verbatim from ios-fuxi build-fuxi-touch-hid-27.py, keeping -Os for layout.
+    # Ported verbatim from ios-fuxi build-fuxi-touch-hid-27.py, keeping -Oz for layout.
+    # 2026-12-17: the port had mistakenly used -Os here; run 50034254479 then overflowed
+    # the prelink layout ("Native code would collide with collection data"). ios-fuxi
+    # sizes these TUs with -Oz exactly for that budget.
     FUXI_MODEM_CONST_TO_DATA = {
         'FuxiModemProbe', 'FuxiModemRmtfs', 'FuxiModemTftp', 'ModemGlink', 'modem_qrtr',
         'fuxi_modem', 'fuxi_ipa', 'FuxiModemFirmware', 'FuxiRpmhCorner', 'FuxiModemStubs', 'coachz_baseband',
@@ -434,7 +437,7 @@ def main():
                  '-rename_section', '__DATA', '__const', '__DATA', '__data', str(obj), '-o', str(tmp)])
             tmp.replace(obj)
 
-    modem_inc = ['-I', pkg, '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os', '-Wno-error', '-w']
+    modem_inc = ['-I', pkg, '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Oz', '-Wno-error', '-w']
     modem_objects = []
     for src_name in ('FuxiModemProbe.cpp', 'FuxiModemRmtfs.cpp', 'FuxiModemTftp.cpp', 'coachz_baseband.cpp'):
         src_p = pkg / src_name
