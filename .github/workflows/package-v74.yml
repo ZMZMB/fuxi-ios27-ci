@@ -271,24 +271,38 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 41: build the XNU kernel proper (osfmk/bsd/iokit, ~11.7 MB) at -Oz.
-          # Only board/modem TUs were -Oz; the kernel body still used MakeInc.def's
-          # CFLAGS_DEVELOPMENTARM64=-O2. CFLAGS_EXTRA is appended LAST in MakeInc.def
-          # CFLAGS, so a trailing -Oz overrides -O2 for every C kernel object.
-          # -dead_strip is NOT used: prelink kext binding needs all symbols exported.
-          # Find-based: the build script may live in any checked-out UniXNU tree.
+          # Round 47: build the booted DEVELOPMENT kernel at -Oz (prelink layout),
+          # but leave the RELEASE reference kernel at -O2. build-fileset-release-
+          # reference.py --lto matches Apple's RELEASE kernelcache by INSTRUCTION
+          # COUNT; a global CFLAGS_EXTRA -Oz also optimized RELEASE and broke that
+          # match (prelink regression: missing com.apple.driver.AppleARMPlatform).
+          # Patch MakeInc.def's DEVELOPMENT-only flag instead.
           python3 - <<'PY'
           import pathlib
-          needle = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
-          add = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
+          old_flag = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
+          plain_flag = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
+          anchor = 'python3 scripts/prepare-xnu-source.py\n'
+          edit = (
+              'python3 -c '
+              "'import pathlib; "
+              "m=pathlib.Path(\".cache/xnu-work/MakeInc.def\"); "
+              "t=m.read_text(); "
+              "t2=t.replace(\"CFLAGS_DEVELOPMENTARM64 = -O2\",\"CFLAGS_DEVELOPMENTARM64 = -Oz\",1); "
+              "m.write_text(t2); "
+              "print(\"kernel -Oz DEVELOPMENT-only\" if t2!=t else \"kernel -Oz no-op\")'\n"
+          )
           hit = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
-              t = s.read_text()
-              if needle in t and add not in t:
-                  s.write_text(t.replace(needle, add, 1))
+              txt = s.read_text()
+              if old_flag in txt:
+                  txt = txt.replace(old_flag, plain_flag)
+                  print('undid global -Oz in', s)
+              if edit not in txt and anchor in txt:
+                  txt = txt.replace(anchor, anchor + edit, 1)
                   hit += 1
-                  print('kernel -Oz injected:', s)
-          print('kernel -Oz scripts:', hit)
+                  print('kernel -Oz (DEVELOPMENT only) injected:', s)
+              s.write_text(txt)
+          print('kernel -Oz dev-only scripts:', hit)
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
