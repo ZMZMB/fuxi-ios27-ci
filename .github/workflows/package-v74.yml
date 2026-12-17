@@ -51,10 +51,11 @@ concurrency:
 
 jobs:
   package:
-    # macos-26 (2025 label) has tiny capacity; two runs sat queued 15min and
-    # were culled with 0 steps. macos-15 arm64 ships the same Xcode 26.3 +
-    # iOS 26 SDK + /opt/homebrew, and the kernel targets iphoneos 17.0.
-    runs-on: macos-15
+    # macos-26 is required: its default Xcode 26.6 / iPhoneOS26.5.sdk is what
+    # all successful kernel builds used. macos-15 only has Xcode 26.3 /
+    # iPhoneOS26.2.sdk, whose hard-coded path breaks the XNU bootstrap build.
+    # The runner outage that forced the temporary macos-15 switch has cleared.
+    runs-on: macos-26
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
@@ -674,18 +675,6 @@ jobs:
           FUXI_A740_ZAP_MBN: ${{ runner.temp }}/fuxi-gpu/a740_zap.mbn
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # macos-15 defaults to Xcode 16.4 / iOS 18.5 SDK, but the kernel needs
-          # the iOS 26 SDK (successful runs used Xcode 26 / iPhoneOS26.5.sdk).
-          # Select the newest Xcode 26 on the image, then verify it in the log.
-          XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$XCODE26" ]; then
-            export DEVELOPER_DIR="$XCODE26/Contents/Developer"
-            echo "PACKAGE-XCODE: using $DEVELOPER_DIR"
-            xcrun --sdk iphoneos --show-sdk-version
-          else
-            echo "PACKAGE-XCODE: no Xcode 26 found, image changed!" >&2
-            exit 1
-          fi
           scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi-fuxi \
             --edk2 ../uefi-fuxi/Mu_Basecore \
             --owner-trust-cache "$RUNNER_TEMP/owner-trust.bundle" \
