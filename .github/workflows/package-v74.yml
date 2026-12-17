@@ -116,8 +116,8 @@ jobs:
           set -euo pipefail
           O=ci/overlay/baseband
           D=UniXNU-fuxi
-          echo '--- install 48 baseband+input kernel sources ---'
-          ls "$O/package/" | wc -l   # expect 48
+          echo '--- install 50 baseband+input kernel sources ---'
+          ls "$O/package/" | wc -l   # expect 50
           install -m 0644 "$O/package/"* "$D/package/"
           echo '--- install 1 baseband XNU patch (fw-mount REMOVED: coachz_baseband.cpp does firmware mount, avoids kern_exec.c conflict with UniXNU native-dt-panic-region.patch) ---'
           install -m 0644 "$O/patches/xnu/"*.patch "$D/patches/xnu/"
@@ -127,11 +127,13 @@ jobs:
           grep -q 'FuxiModemProbe.cpp' "$D/scripts/build-fuxi-touch-hid-27.py"
           grep -q 'modem_objects' "$D/scripts/build-fuxi-touch-hid-27.py"
           echo '--- verify key files ---'
-          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h package/FuxiAdspFirmware.h package/FuxiRscLayout.h scripts/build-fuxi-touch-hid-27.py; do
+          for f in package/fuxi_modem.c package/FuxiModemProbe.cpp package/coachz_baseband.cpp package/modem_qrtr.c package/fuxi_ipa_data.h package/FuxiAdspFirmware.h package/FuxiRscLayout.h package/QcomMdt.h package/QcomMdt.c scripts/build-fuxi-touch-hid-27.py; do
             [ -f "$D/$f" ] || { echo "MISSING: $D/$f"; exit 1; }
           done
           grep -q 'native_fuxi_modem_probe' "$D/package/HidInputProbe.cpp"
           grep -q 'native_fuxi_modem_probe' "$D/package/FuxiModemProbe.cpp"
+          grep -q 'qcom_mdt_metadata_from_mdt' "$D/package/QcomMdt.h"
+          grep -q 'mdt_size' "$D/package/QcomMdt.h"
           echo '--- patch board.toml: CommCenter fixups + baseband DT + kernel_args ---'
           python3 - "$D/board.toml" <<'PY'
           import sys, tomllib, re
@@ -241,7 +243,7 @@ jobs:
           else:
               raise SystemExit(f'devicetree.py not found at {devicetree_py}!')
           PY
-          echo 'baseband overlay installed: 48 sources + 1 build script + patches + board.toml (modem TUs now compiled)'
+          echo 'baseband overlay installed: 50 sources + 1 build script + patches + board.toml (modem TUs now compiled)'
       # UniXNU already checked out above, skip duplicate
       - uses: actions/checkout@v4
         with:
