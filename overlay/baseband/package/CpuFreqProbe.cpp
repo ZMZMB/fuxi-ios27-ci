@@ -941,6 +941,7 @@ void governorThread(void *, wait_result_t) {
                 quietNs[d] = busy[d] < 300 ? quietNs[d] + ns : 0;
                 if (boost) {
                     // 2026-12-17 power pass: 60% touch floor (~1.7 GHz d1 / ~1.8 GHz d2) instead of 75%.
+                    // Xiaomi 13 Android (SD 8 Gen 2) input boost window is 100-200 ms; boostMs=200 matches.
                     // Opening an app / a fling still lifts instantly; idle-ish ticks no longer pin P near max.
                     while (want + 1 < l.count && (uint64_t)l.khz[want] * 100 < (uint64_t)l.khz[nonTurboMax] * 60ull) ++want;
                 } else if (displayOn && quietNs[d] < 96000000ull) {
@@ -1199,7 +1200,7 @@ extern "C" void fuxi_cpufreq_wake(void) {
 }
 
 extern "C" void sheng_cpufreq_probe(void) {
-    unsigned mode = 0, capMHz = 0, minMHz = 0, eMinMHz = 768, boostMs = 250, frameMs = 180, framePct = 40, primeFramePct = 55, hidBoost = 1;
+    unsigned mode = 0, capMHz = 0, minMHz = 0, eMinMHz = 768, boostMs = 200, frameMs = 180, framePct = 40, primeFramePct = 55, hidBoost = 1;
     unsigned boostEn = 0, boostMaxC = 68, boostResumeC = 0, memBcmEn = 1, thermalLegacy = 0, eShedEn = 1, goldShedEn = 1, d2ShedTurbo = 0;
     PE_parse_boot_argn("cpufreq", &mode, sizeof(mode));
     PE_parse_boot_argn("cpufreq-cap", &capMHz, sizeof(capMHz));

@@ -450,7 +450,7 @@ static inline struct sheng_gpu_dcvs_decision sheng_gpu_dcvs_decide(
                 out.down = 0u;
             }
         } else {
-            if (quiet_ns >= 400000000ull) {
+            if (quiet_ns >= 250000000ull) {
                 out.want = floor;
                 out.reason = 4u;
                 out.rested = 1;
@@ -458,10 +458,13 @@ static inline struct sheng_gpu_dcvs_decision sheng_gpu_dcvs_decide(
         }
     }
     if (touch_boost) {
-        /* Tap / scroll / app-open: snap to ~3/4 of top OPP (Adreno 740 level 6 = 550 MHz
-         * of 8 = 680 MHz), not full top. Sustained games still hit top via the >85% busy
-         * and long-job rules above. Thermal cap still wins (applied later). */
-        const unsigned snappy = top_level >= 4u ? (top_level * 3u + 3u) / 4u : top_level;
+        /* Xiaomi 13 Android reference (Snapdragon 8 Gen 2 Adreno DCVS): no input boost on
+         * the GPU at all -- frequency follows real rendering load only. We keep a *half*
+         * top snap (Adreno 740 level 4 = 401 MHz of 8 = 680 MHz) purely to bridge the
+         * first compositor frames before busy/need ramping kicks in; 3/4 top (550 MHz)
+         * burned power on every tap/scroll. Sustained games still hit top via the >85%
+         * busy and long-job rules above. Thermal cap still wins (applied later). */
+        const unsigned snappy = top_level >= 4u ? (top_level + 1u) / 2u : top_level;
         if (out.want < snappy) {
             out.want = snappy;
             out.reason = 5u;
