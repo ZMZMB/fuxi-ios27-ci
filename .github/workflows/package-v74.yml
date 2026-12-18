@@ -119,27 +119,15 @@ jobs:
           grep -q -- '-Os' "$D/scripts/build-ath12k-wifi.py"
           ! grep -q -- '-O2' "$D/scripts/build-ath12k-wifi.py"
           echo 'wifi-v73 join state machine installed; Ath12k -Os layout guard; 650 native audio untouched'
-      - name: install MINIMAL baseband overlay (modem-only, NO layout patch, NO board overrides)
+      - name: install baseband overlay (ALL 56 sources, NO layout structural patch)
         if: ${{ inputs.baseband }}
         run: |
           set -euo pipefail
           O=ci/overlay/baseband
           D=UniXNU-fuxi
-          echo '--- install modem-only kernel sources (skip board-level overrides) ---'
-          SKIP="BootUsbDebugGlue.c CpuFreqProbe.cpp FuxiButtonProbe.cpp GpuPowerProbe.cpp HidInputProbe.cpp ThermalPolicy.h"
-          INSTALLED=0
-          for f in "$O/package/"*; do
-            bn=$(basename "$f")
-            skip_it=0
-            for s in $SKIP; do [ "$bn" = "$s" ] && skip_it=1; done
-            if [ "$skip_it" = 1 ]; then
-              echo "  SKIP (board-level): $bn"
-              continue
-            fi
-            install -m 0644 "$f" "$D/package/$bn"
-            INSTALLED=$((INSTALLED+1))
-          done
-          echo "  installed $INSTALLED modem sources"
+          echo '--- install ALL 56 baseband+board kernel sources (board files needed for kernel symbols) ---'
+          install -m 0644 "$O/package/"* "$D/package/"
+          echo "  installed $(ls "$O/package/" | wc -l) sources"
           echo '--- install baseband XNU patch ---'
           install -m 0644 "$O/patches/xnu/"*.patch "$D/patches/xnu/"
           echo '--- install baseband build script ---'
@@ -230,8 +218,8 @@ jobs:
           else:
               raise SystemExit('devicetree.py: emit list not found!')
           ENDPY
-          echo 'MINIMAL baseband overlay: modem sources + build script + board.toml baseband params'
-          echo '(NO layout patch, NO board-level overrides)'
+          echo 'baseband overlay: ALL 56 sources + build script + board.toml (NO layout structural patch)'
+          echo '(layout fileset_layout.py / fileset_segmented.py NOT patched)'
       # Round 58: -O2 is the ONLY optimization level that boots on the real device.
       # The baseband overlay forces -Oz for every board TU and the wifi-v73 overlay
       # forces -Os for ath12k; both break prelink fixup sites -> fileset panic
