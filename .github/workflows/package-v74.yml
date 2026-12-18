@@ -271,18 +271,18 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 50: -Os (NOT -Oz!) + prelink regression check restored to ERROR.
-          # Round 49 real-device panic proved the prelink regression is FATAL:
-          #   "fileset: original component called an unmapped kernel function"
-          # -Oz's aggressive dead-code-elimination/reordering breaks fixup sites,
-          # so prelinked kexts call unmapped addresses -> panic.
-          # -Os keeps function boundaries intact (no cross-function DCE), so
-          # prelink fixup sites stay valid. It still saves substantial code size.
+          # Round 51: -Os -fno-inline + regression check stays ERROR.
+          # Round 50 (-Os alone) also panicked: fileset unmapped kernel function.
+          # Root cause: ANY optimization that inlines/merges functions breaks
+          # prelink fixup resolution (kext calls eliminated function -> unmapped).
+          # -fno-inline keeps every function boundary intact while still getting
+          # conservative size savings from -Os (dead code, const folding, etc).
           python3 - <<'PY'
           import pathlib
           old_global = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
+          old_os = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os"'
           plain = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
-          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os"'
+          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline"'
           hit = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
               txt = s.read_text()
@@ -291,12 +291,13 @@ jobs:
               txt = ''.join(lines)
               if old_global in txt:
                   txt = txt.replace(old_global, target, 1)
+              elif old_os in txt:
+                  txt = txt.replace(old_os, target, 1)
               elif target not in txt and plain in txt:
                   txt = txt.replace(plain, target, 1)
               s.write_text(txt)
               hit += 1
-              print('make-arg -Os applied to', s)
-          # Restore regression check to error (DO NOT bypass!)
+              print('make-arg -Os -fno-inline applied to', s)
           raise_new = "raise Error(f'prelink regression: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           raise_warn = "print(f'PRELINK-REGRESSION-WARN: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           hit2 = 0
@@ -309,7 +310,7 @@ jobs:
                   s.write_text(txt)
                   hit2 += 1
                   print('regression check restored to ERROR:', s)
-          print('make-arg -Os scripts:', hit, '| regression restored:', hit2)
+          print('make-arg scripts:', hit, '| regression restored:', hit2)
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
