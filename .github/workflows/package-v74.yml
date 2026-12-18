@@ -437,16 +437,29 @@ jobs:
       - name: Round 58 - restore -O2 for all board TUs
         if: ${{ !inputs.root_image_only }}
         run: |
-          set -euo pipefail
-          for s in UniXNU-fuxi/scripts/build-fuxi-touch-hid-27.py UniXNU-fuxi/scripts/build-ath12k-wifi.py; do
-            [ -f "$s" ] || { echo "skip (absent): $s"; continue; }
-            before=$(grep -c -e '-Oz' -e '-Os' "$s" || true)
-            sed -i "s/'-Oz'/'-O2'/g; s/'-Os'/'-O2'/g; s/ -Oz / -O2 /g; s/ -Os / -O2 /g" "$s"
-            after=$(grep -c -e '-Oz' -e '-Os' "$s" || true)
-            echo "== $s : -Oz/-Os before=$before after=$after"
-            grep -n -e "'-O2'" -e ' -O2 ' "$s" | head -5 || true
-          done
-          echo 'board TUs restored to -O2 (baseband sources and kernel_args unchanged)'
+          python3 - <<'PY'
+          import pathlib
+          targets = ('UniXNU-fuxi/scripts/build-fuxi-touch-hid-27.py',
+                     'UniXNU-fuxi/scripts/build-ath12k-wifi.py')
+          for name in targets:
+              p = pathlib.Path(name)
+              if not p.exists():
+                  print(f'skip (absent): {name}')
+                  continue
+              txt = p.read_text()
+              before = txt.count("-Oz") + txt.count("-Os")
+              for old, new in (("' -Oz'", "' -O2'"), ("'-Oz'", "'-O2'"),
+                               (" -Oz ", " -O2 "), ("'-Os'", "'-O2'"),
+                               (" -Os ", " -O2 ")):
+                  txt = txt.replace(old, new)
+              p.write_text(txt)
+              after = txt.count("-Oz") + txt.count("-Os")
+              print(f'== {name}: -Oz/-Os before={before} after={after}')
+              for ln in txt.splitlines():
+                  if "-O2" in ln:
+                      print('   ', ln.strip()[:120])
+          print('board TUs restored to -O2 (baseband sources and kernel_args unchanged)')
+          PY
       # UniXNU already checked out above, skip duplicate
       - uses: actions/checkout@v4
         with:
