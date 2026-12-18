@@ -180,7 +180,13 @@ jobs:
           cmdline = ' '.join(t2['payload']['kernel_args'])
           print(f'kernel_args: {len(t2["payload"]["kernel_args"])} params, cmdline={len(cmdline)}/1000 B')
           if len(cmdline) > 1000:
-              drop = ['sched_preemption_disable_debug_mode=0', 'interrupt-masked-debug-mode=0']
+              # drop non-critical params to make room for baseband (same list the full overlay used)
+              drop = [
+                  'sched_preemption_disable_debug_mode=0',
+                  'interrupt-masked-debug-mode=0',
+                  'offline-mobile-graphics-load=1',
+                  'kt_fixed_zones=120',
+              ]
               entries = [a for a in t2['payload']['kernel_args'] if a not in drop]
               body = ''.join(f'  "{a}",\n' for a in entries)
               text2, n2 = re.subn(ka_pat, lambda m: m.group(1) + body + ']', text, count=1, flags=re.MULTILINE | re.DOTALL)
@@ -188,7 +194,7 @@ jobs:
                   text = text2
                   t2 = tomllib.loads(text)
                   cmdline = ' '.join(t2['payload']['kernel_args'])
-                  print(f'  budget fix: dropped 2 debug params -> {len(cmdline)}/1000 B')
+                  print(f'  budget fix: dropped 4 non-critical params -> {len(cmdline)}/1000 B')
               if len(cmdline) > 1000:
                   raise SystemExit(f'kernel_args STILL OVER budget: {len(cmdline)} > 1000')
           bb_dt = """
