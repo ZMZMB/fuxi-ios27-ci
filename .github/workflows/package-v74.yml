@@ -271,39 +271,47 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 53: -Os -fno-inline-functions only.
-          # Round 52 added -fno-merge-functions which is GCC-only (Clang rejects it).
-          # Clang doesn't do compiler-level ICF anyway (that's a linker feature).
+          # Round 54: push __DATA VA by 256KB + revert to default -O2.
+          # Rounds 49-53 all failed: -Oz/-Os break prelink symbol resolution
+          # (device panic: "fileset unmapped kernel function"), and no-inline
+          # flags break C99 'inline' functions (mbufq_*). The ONLY known-working
+          # config is -O2 (v86 boots fine). So: keep -O2, expand the layout
+          # budget by moving __DATA's VA 256KB higher in the segment cache.
           python3 - <<'PY'
           import pathlib
-          old_global = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
-          old_os = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os"'
-          old_os_noinline = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline"'
-          old_round52 = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline-functions -fno-merge-functions"'
-          plain = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
-          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline-functions"'
+          # 1) Push __DATA VA by 256KB in fileset_layout.py
+          old_init = "self.roots = {s['name']: dict(s) for s in cache.segments}"
+          new_init = ("self.roots = {s['name']: dict(s) for s in cache.segments}\n"
+                       "        if '__DATA' in self.roots:\n"
+                       "            self.roots['__DATA']['va'] += 0x40000  # Round 54: +256KB budget for -O2 kernel")
           hit = 0
+          for p in pathlib.Path('UniXNU').rglob('fileset_layout.py'):
+              t = p.read_text()
+              if old_init in t and 'Round 54' not in t:
+                  p.write_text(t.replace(old_init, new_init, 1))
+                  hit += 1
+                  print('__DATA VA pushed +256KB in', p)
+              elif 'Round 54' in t:
+                  print('already patched:', p)
+              else:
+                  print('WARN: init line not found in', p)
+          # 2) Revert CFLAGS_DEVELOPMENTARM64 to default (remove all overrides)
+          hit2 = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
               txt = s.read_text()
               lines = [ln for ln in txt.splitlines(keepends=True)
                        if not ("MakeInc.def" in ln and "CFLAGS_DEVELOPMENTARM64" in ln)]
               txt = ''.join(lines)
-              if old_global in txt:
-                  txt = txt.replace(old_global, target, 1)
-              elif old_round52 in txt:
-                  txt = txt.replace(old_round52, target, 1)
-              elif old_os_noinline in txt:
-                  txt = txt.replace(old_os_noinline, target, 1)
-              elif old_os in txt:
-                  txt = txt.replace(old_os, target, 1)
-              elif target not in txt and plain in txt:
-                  txt = txt.replace(plain, target, 1)
+              # Remove any CFLAGS_DEVELOPMENTARM64 make-arg override
+              import re
+              txt = re.sub(r' CFLAGS_DEVELOPMENTARM64="[^"]*"', '', txt)
               s.write_text(txt)
-              hit += 1
-              print('make-arg -Os -fno-inline-functions applied to', s)
+              hit2 += 1
+              print('reverted to -O2 (removed CFLAGS_DEVELOPMENTARM64 override):', s)
+          # 3) Keep regression check as ERROR
           raise_new = "raise Error(f'prelink regression: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           raise_warn = "print(f'PRELINK-REGRESSION-WARN: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
-          hit2 = 0
+          hit3 = 0
           for s in pathlib.Path('.').rglob('kernel.py'):
               if not (len(s.parts) >= 3 and s.parts[-2] == 'unixnu' and s.parts[-3] == 'scripts'):
                   continue
@@ -311,9 +319,9 @@ jobs:
               if raise_warn in txt:
                   txt = txt.replace(raise_warn, raise_new, 1)
                   s.write_text(txt)
-                  hit2 += 1
+                  hit3 += 1
                   print('regression check restored to ERROR:', s)
-          print('make-arg scripts:', hit, '| regression restored:', hit2)
+          print(f'layout push: {hit} | reverted -O2: {hit2} | regression: {hit3}')
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
