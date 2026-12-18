@@ -271,22 +271,19 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 49: -Oz for DEVELOPMENT kernel (layout) + non-fatal prelink regression.
-          # Round 48: make-arg CFLAGS_DEVELOPMENTARM64=-Oz is correct and kept.
-          # It fit the layout, but exposed a new fixup gap (AppleARMPlatform
-          # 0xfffffe0007ef80c0, 1 missing site) that check_prelink_regressions
-          # rejects against prelink-regression.json. kernel.macho is already
-          # produced by emit_prelink --allow-missing; the check is a post-hoc
-          # quality gate. Downgrade it to a warning so any -Oz layout gaps are
-          # reported without blocking the image (user goal: flash & test modem).
+          # Round 50: -Os (NOT -Oz!) + prelink regression check restored to ERROR.
+          # Round 49 real-device panic proved the prelink regression is FATAL:
+          #   "fileset: original component called an unmapped kernel function"
+          # -Oz's aggressive dead-code-elimination/reordering breaks fixup sites,
+          # so prelinked kexts call unmapped addresses -> panic.
+          # -Os keeps function boundaries intact (no cross-function DCE), so
+          # prelink fixup sites stay valid. It still saves substantial code size.
           python3 - <<'PY'
           import pathlib
           old_global = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
           plain = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
-          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Oz"'
-          raise_old = "raise Error(f'prelink regression: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
-          raise_new = "print(f'PRELINK-REGRESSION-WARN: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
-          hit = hit2 = 0
+          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os"'
+          hit = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
               txt = s.read_text()
               lines = [ln for ln in txt.splitlines(keepends=True)
@@ -298,17 +295,21 @@ jobs:
                   txt = txt.replace(plain, target, 1)
               s.write_text(txt)
               hit += 1
-              print('make-arg -Oz applied to', s)
+              print('make-arg -Os applied to', s)
+          # Restore regression check to error (DO NOT bypass!)
+          raise_new = "raise Error(f'prelink regression: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
+          raise_warn = "print(f'PRELINK-REGRESSION-WARN: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
+          hit2 = 0
           for s in pathlib.Path('.').rglob('kernel.py'):
               if not (len(s.parts) >= 3 and s.parts[-2] == 'unixnu' and s.parts[-3] == 'scripts'):
                   continue
               txt = s.read_text()
-              if raise_old in txt and raise_new not in txt:
-                  txt = txt.replace(raise_old, raise_new, 1)
+              if raise_warn in txt:
+                  txt = txt.replace(raise_warn, raise_new, 1)
                   s.write_text(txt)
                   hit2 += 1
-                  print('regression check made non-fatal:', s)
-          print('make-arg -Oz scripts:', hit, '| regression bypassed:', hit2)
+                  print('regression check restored to ERROR:', s)
+          print('make-arg -Os scripts:', hit, '| regression restored:', hit2)
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
