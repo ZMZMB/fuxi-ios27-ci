@@ -271,38 +271,33 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 47: build the booted DEVELOPMENT kernel at -Oz (prelink layout),
-          # but leave the RELEASE reference kernel at -O2. build-fileset-release-
-          # reference.py --lto matches Apple's RELEASE kernelcache by INSTRUCTION
-          # COUNT; a global CFLAGS_EXTRA -Oz also optimized RELEASE and broke that
-          # match (prelink regression: missing com.apple.driver.AppleARMPlatform).
-          # Patch MakeInc.def's DEVELOPMENT-only flag instead.
+          # Round 48: -Oz for the booted DEVELOPMENT kernel only.
+          # Round 47 tried editing .cache/xnu-work/MakeInc.def but that path is
+          # absent at runtime. Instead pass CFLAGS_DEVELOPMENTARM64=-Oz on the
+          # make command line (command-line vars override MakeInc.def). The
+          # KERNEL_CONFIGS=RELEASE reference kernel reads CFLAGS_RELEASEARM64
+          # (-O2) and is untouched, so its instruction counts still match
+          # Apple's RELEASE kernelcache (AGENTS.md #8 prelink regression).
           python3 - <<'PY'
           import pathlib
-          old_flag = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
-          plain_flag = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
-          anchor = 'python3 scripts/prepare-xnu-source.py\n'
-          edit = (
-              'python3 -c '
-              "'import pathlib; "
-              "m=pathlib.Path(\".cache/xnu-work/MakeInc.def\"); "
-              "t=m.read_text(); "
-              "t2=t.replace(\"CFLAGS_DEVELOPMENTARM64 = -O2\",\"CFLAGS_DEVELOPMENTARM64 = -Oz\",1); "
-              "m.write_text(t2); "
-              "print(\"kernel -Oz DEVELOPMENT-only\" if t2!=t else \"kernel -Oz no-op\")'\n"
-          )
+          old_global = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
+          plain = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
+          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Oz"'
           hit = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
               txt = s.read_text()
-              if old_flag in txt:
-                  txt = txt.replace(old_flag, plain_flag)
-                  print('undid global -Oz in', s)
-              if edit not in txt and anchor in txt:
-                  txt = txt.replace(anchor, anchor + edit, 1)
-                  hit += 1
-                  print('kernel -Oz (DEVELOPMENT only) injected:', s)
+              # drop any leftover MakeInc.def editor line from round 47
+              lines = [ln for ln in txt.splitlines(keepends=True)
+                       if not ("MakeInc.def" in ln and "CFLAGS_DEVELOPMENTARM64" in ln)]
+              txt = ''.join(lines)
+              if old_global in txt:
+                  txt = txt.replace(old_global, target, 1)
+              elif target not in txt and plain in txt:
+                  txt = txt.replace(plain, target, 1)
               s.write_text(txt)
-          print('kernel -Oz dev-only scripts:', hit)
+              hit += 1
+              print('make-arg -Oz applied to', s)
+          print('make-arg -Oz scripts:', hit)
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
