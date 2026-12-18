@@ -271,30 +271,54 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 54: push __DATA VA by 256KB + revert to default -O2.
-          # Rounds 49-53 all failed: -Oz/-Os break prelink symbol resolution
-          # (device panic: "fileset unmapped kernel function"), and no-inline
-          # flags break C99 'inline' functions (mbufq_*). The ONLY known-working
-          # config is -O2 (v86 boots fine). So: keep -O2, expand the layout
-          # budget by moving __DATA's VA 256KB higher in the segment cache.
+          # Round 55: STRUCTURAL FIX - relocate native __DATA to a fresh high allocation
+          # (the engine already does this for __KLDDATA/__BOOTDATA/__LINKEDIT) so native
+          # code can EXPAND PAST the original __DATA VA into freed space. Round 54 blindly
+          # pushed __DATA +256KB and collided with a retained kext. This time we also dump
+          # the full cache segment map (roots + occupied + free runs) as a fallback.
           python3 - <<'PY'
-          import pathlib
-          # 1) Push __DATA VA by 256KB in fileset_layout.py
-          old_init = "self.roots = {s['name']: dict(s) for s in cache.segments}"
-          new_init = ("self.roots = {s['name']: dict(s) for s in cache.segments}\n"
-                       "        if '__DATA' in self.roots:\n"
-                       "            self.roots['__DATA']['va'] += 0x40000  # Round 54: +256KB budget for -O2 kernel")
+          import pathlib, re
+          nb = [
+              "code = self.roots['__TEXT_EXEC']",
+              "        end_kept = max([code['va']] + [end for begin, end in self.occupied",
+              "                                      if code['va'] <= begin < code['va'] + code['size']])",
+              "        # ROUND55: dump full cache segment map, then relocate native __DATA high.",
+              "        import sys as _sys",
+              "        print('LAYOUTMAPROOTS ' + repr(sorted((n, s['va'], s['size']) for n, s in self.roots.items())), file=_sys.stderr)",
+              "        print('LAYOUTMAPOCC %d ' % len(self.occupied) + repr(sorted(self.occupied)), file=_sys.stderr)",
+              "        _next = min([b for b, e in self.occupied if b >= end_kept] + [1 << 62])",
+              "        _dc = self.roots.get('__DATA_CONST', {}).get('va', 1 << 62)",
+              "        _bound = min(_next, _dc)",
+              "        print('LAYOUTMAP end_kept=%#x next_occ=%#x data_const=%#x bound=%#x room=%#x' % (end_kept, _next, _dc, _bound, _bound - end_kept), file=_sys.stderr)",
+              "        self.reserve('__TEXT_EXEC', align(end_kept))",
+              "        self.reserve('__KLD', align(self.end('__TEXT_EXEC')))",
+              "        self.reserve('__LAST', self.end('__KLD'))",
+              "        code_end = self.end('__KLD')",
+              "        if code_end > _bound:",
+              "            raise ValueError('Native code would collide with retained segment at %#x: room %#x need %#x' % (_bound, _bound - end_kept, code_end - end_kept))",
+              "        self.roots.pop('__TEXT_BOOT_EXEC', None)",
+              "        code['size'] = code['filesize'] = code_end - code['va']",
+              "        _dseg = self.segment('__DATA')",
+              "        _daddr = self.allocate(_dseg['size'])",
+              "        self.reserve('__DATA', _daddr)",
+              "        self.roots['__DATA'] = dict(self.roots['__DATA'], va=_daddr, size=_dseg['size'], fileoff=_daddr - self.cache.base, filesize=_dseg['size'])",
+              "        print('LAYOUTMAP native __DATA relocated to %#x size %#x' % (_daddr, _dseg['size']), file=_sys.stderr)",
+          ]
+          new_block = "\n".join(nb)
+          pattern = r"code = self\.roots\['__TEXT_EXEC'\].*?self\.reserve\('__DATA', self\.roots\['__DATA'\]\['va'\]\)"
           hit = 0
           for p in pathlib.Path('UniXNU').rglob('fileset_layout.py'):
               t = p.read_text()
-              if old_init in t and 'Round 54' not in t:
-                  p.write_text(t.replace(old_init, new_init, 1))
-                  hit += 1
-                  print('__DATA VA pushed +256KB in', p)
-              elif 'Round 54' in t:
+              if 'ROUND55' in t:
                   print('already patched:', p)
+                  continue
+              t2, n = re.subn(pattern, lambda _m: new_block, t, count=1, flags=re.DOTALL)
+              if n:
+                  p.write_text(t2)
+                  hit += 1
+                  print('structural fix applied:', p)
               else:
-                  print('WARN: init line not found in', p)
+                  print('WARN: pattern not found in', p)
           # 2) Revert CFLAGS_DEVELOPMENTARM64 to default (remove all overrides)
           hit2 = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
