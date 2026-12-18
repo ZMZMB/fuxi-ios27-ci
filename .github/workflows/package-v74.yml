@@ -22,9 +22,9 @@ on:
         type: boolean
         default: false
       usb_debug:
-        description: "Use USB CDC-ACM serial debug log (qcom-usb-debug=1) instead of native Apple USB Device mode (usb=1)"
+        description: "ALWAYS ON (serial capture is mandatory). USB CDC-ACM serial debug log (qcom-usb-debug=1) instead of native Apple USB Device mode (usb=1)"
         type: boolean
-        default: false
+        default: true
       absinthe_relay:
         description: "Optional Mac LAN Absinthe relay host[:port] for Apple ID / iCloud login (e.g. 192.168.43.116:16969)"
         type: string
@@ -271,25 +271,32 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 55: STRUCTURAL FIX - relocate native __DATA to a fresh high allocation
-          # (the engine already does this for __KLDDATA/__BOOTDATA/__LINKEDIT) so native
-          # code can EXPAND PAST the original __DATA VA into freed space. Round 54 blindly
-          # pushed __DATA +256KB and collided with a retained kext. This time we also dump
-          # the full cache segment map (roots + occupied + free runs) as a fallback.
+          # Round 56: STRUCTURAL FIX (replaces Round 55). Two bugs fixed:
+          # 1) sentinel 1<<62 is SMALLER than kernel VAs (0xfffffff0...), so min()
+          #    always returned the sentinel; must be 1<<64. __DATA_CONST (VA below
+          #    end_kept) must never constrain the hole bound either.
+          # 2) native __DATA (0x1DC000) is one PAGE larger than the free run below
+          #    the first retained datum (0x1D8000): shrink the collection __DATA
+          #    root from the LEFT (keep its END so every retained kext datum stays
+          #    mapped) and, when the native segment does not fit in-place, relocate
+          #    it to a fresh high allocation as its own rw- root (the __KLDDATA
+          #    pattern) AFTER the linkedit root is sealed, so fixup sites match
+          #    exactly one root mapping.
           python3 - <<'PY'
           import pathlib, re
           nb = [
               "code = self.roots['__TEXT_EXEC']",
               "        end_kept = max([code['va']] + [end for begin, end in self.occupied",
               "                                      if code['va'] <= begin < code['va'] + code['size']])",
-              "        # ROUND55: dump full cache segment map, then relocate native __DATA high.",
+              "        # ROUND56: dump full cache segment map, then fit native code in the",
+              "        # real hole (first retained segment at/after end_kept; sentinel 1<<64",
+              "        # because kernel VAs exceed 2^62).",
               "        import sys as _sys",
               "        print('LAYOUTMAPROOTS ' + repr(sorted((n, s['va'], s['size']) for n, s in self.roots.items())), file=_sys.stderr)",
               "        print('LAYOUTMAPOCC %d ' % len(self.occupied) + repr(sorted(self.occupied)), file=_sys.stderr)",
-              "        _next = min([b for b, e in self.occupied if b >= end_kept] + [1 << 62])",
-              "        _dc = self.roots.get('__DATA_CONST', {}).get('va', 1 << 62)",
-              "        _bound = min(_next, _dc)",
-              "        print('LAYOUTMAP end_kept=%#x next_occ=%#x data_const=%#x bound=%#x room=%#x' % (end_kept, _next, _dc, _bound, _bound - end_kept), file=_sys.stderr)",
+              "        _next = min([b for b, e in self.occupied if b >= end_kept] + [1 << 64])",
+              "        _bound = _next",
+              "        print('LAYOUTMAP end_kept=%#x bound=%#x room=%#x' % (end_kept, _bound, _bound - end_kept), file=_sys.stderr)",
               "        self.reserve('__TEXT_EXEC', align(end_kept))",
               "        self.reserve('__KLD', align(self.end('__TEXT_EXEC')))",
               "        self.reserve('__LAST', self.end('__KLD'))",
@@ -298,28 +305,93 @@ jobs:
               "            raise ValueError('Native code would collide with retained segment at %#x: room %#x need %#x' % (_bound, _bound - end_kept, code_end - end_kept))",
               "        self.roots.pop('__TEXT_BOOT_EXEC', None)",
               "        code['size'] = code['filesize'] = code_end - code['va']",
+              "        # ROUND56: shrink the collection __DATA root from the left (its END is",
+              "        # kept) so expanded code fits while every retained kext datum stays mapped.",
               "        _dseg = self.segment('__DATA')",
-              "        _daddr = self.allocate(_dseg['size'])",
-              "        self.reserve('__DATA', _daddr)",
-              "        self.roots['__DATA'] = dict(self.roots['__DATA'], va=_daddr, size=_dseg['size'], fileoff=_daddr - self.cache.base, filesize=_dseg['size'])",
-              "        print('LAYOUTMAP native __DATA relocated to %#x size %#x' % (_daddr, _dseg['size']), file=_sys.stderr)",
+              "        _droot = self.roots['__DATA']",
+              "        _dend = _droot['va'] + _droot['size']",
+              "        _dstart = max(_droot['va'], align(code_end))",
+              "        if _dstart > _droot['va']:",
+              "            _droot['va'] = _dstart",
+              "            _droot['size'] = _dend - _dstart",
+              "            _droot['fileoff'] = _dstart - self.cache.base",
+              "            _droot['filesize'] = _dend - _dstart",
+              "        _dfit = _bound - _dstart if _bound > _dstart else 0",
+              "        _dfresh = _dseg['size'] > _dfit",
+              "        print('LAYOUTMAP __DATA kept %#x..%#x free %#x native %#x -> %s' % (_dstart, _dend, _dfit, _dseg['size'], 'fresh' if _dfresh else 'in-place'), file=_sys.stderr)",
+              "        if not _dfresh:",
+              "            self.reserve('__DATA', _dstart)",
+              "        link = self.roots['__LINKEDIT']",
+              "        for name in ('__LINKINFO', '__LINKEDIT'):",
+              "            self.reserve(name, self.allocate(self.segment(name)['size']))",
+              "        link['size'] = link['filesize'] = self.cursor - link['fileoff']",
+              "        # Reserve enough root-linkedit space for new starts/fixups tables. This",
+              "        # is derived from site counts, not a bound tied to one release.",
+              "        fixup_count = len(cache.fixups()) + len(native.fixups())",
+              "        self.table_begin = self.cursor",
+              "        self.allocate(align(fixup_count * 2 + len(native.function_starts()) * 10 + 0x10000))",
+              "        self.table_end = self.cursor",
+              "        link['size'] = link['filesize'] = self.cursor - link['fileoff']",
+              "        if _dfresh:",
+              "            # Too large for the in-place run: relocate native __DATA to a fresh",
+              "            # allocation AFTER the linkedit root is sealed (so its fixup sites",
+              "            # match exactly one root) and map it as its own rw- root.",
+              "            _daddr = self.allocate(_dseg['size'])",
+              "            self.reserve('__DATA', _daddr)",
+              "            self.roots['__DATA_NATIVE'] = dict(_dseg, name='__DATA_NATIVE', va=_daddr,",
+              "                                               fileoff=_daddr - self.cache.base,",
+              "                                               filesize=_dseg['size'], maxprot=3, initprot=3)",
+              "            print('LAYOUTMAP native __DATA relocated to %#x size %#x' % (_daddr, _dseg['size']), file=_sys.stderr)",
+              "        info = self.roots['__PRELINK_INFO']",
+              "        info['va'] = self.allocate(info['size'])",
+              "        info['fileoff'] = info['va'] - cache.base",
+              "        for name in ('__KLDDATA', '__BOOTDATA'):",
+              "            segment = self.segment(name)",
+              "            address = self.allocate(segment['size'])",
+              "            self.reserve(name, address)",
+              "            self.roots[name] = dict(segment, va=address, fileoff=address-cache.base,",
+              "                                    filesize=segment['size'])",
           ]
           new_block = "\n".join(nb)
-          pattern = r"code = self\.roots\['__TEXT_EXEC'\].*?self\.reserve\('__DATA', self\.roots\['__DATA'\]\['va'\]\)"
+          pattern = (r"code = self\.roots\['__TEXT_EXEC'\].*?"
+                     r"self\.roots\[name\] = dict\(segment, va=address, fileoff=address-cache\.base,\s*"
+                     r"filesize=segment\['size'\]\)")
           hit = 0
           for p in pathlib.Path('UniXNU').rglob('fileset_layout.py'):
               t = p.read_text()
-              if 'ROUND55' in t:
+              if 'ROUND56' in t:
                   print('already patched:', p)
                   continue
               t2, n = re.subn(pattern, lambda _m: new_block, t, count=1, flags=re.DOTALL)
               if n:
                   p.write_text(t2)
                   hit += 1
-                  print('structural fix applied:', p)
+                  print('round56 structural fix applied:', p)
               else:
-                  print('WARN: pattern not found in', p)
-          # 2) Revert CFLAGS_DEVELOPMENTARM64 to default (remove all overrides)
+                  print('FATAL: ROUND56 pattern not found in', p)
+                  raise SystemExit('round56 layout pattern not found')
+          # 2b) fileset_segmented.py: allow a synthetic rw- root (no native segment
+          # with that name) to carry its own prots from the root dict.
+          hit4 = 0
+          old_src = ("            source = self.layout.segment(name)\n"
+                     "            maxprot, initprot = struct.unpack_from('<II', self.native.data, source['command_offset']+56)")
+          new_src = ("            try:\n"
+                     "                source = self.layout.segment(name)\n"
+                     "                maxprot, initprot = struct.unpack_from('<II', self.native.data, source['command_offset']+56)\n"
+                     "            except StopIteration:\n"
+                     "                maxprot, initprot = segment.get('maxprot', 3), segment.get('initprot', 3)")
+          for p in pathlib.Path('UniXNU').rglob('fileset_segmented.py'):
+              t = p.read_text()
+              if old_src in t:
+                  p.write_text(t.replace(old_src, new_src, 1))
+                  hit4 += 1
+                  print('segmented prot fallback applied:', p)
+              elif 'except StopIteration' in t:
+                  print('segmented already patched:', p)
+              else:
+                  print('FATAL: segmented pattern not found in', p)
+                  raise SystemExit('fileset_segmented.py pattern not found')
+          # 3) Revert CFLAGS_DEVELOPMENTARM64 to default (remove all overrides)
           hit2 = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
               txt = s.read_text()
@@ -332,7 +404,7 @@ jobs:
               s.write_text(txt)
               hit2 += 1
               print('reverted to -O2 (removed CFLAGS_DEVELOPMENTARM64 override):', s)
-          # 3) Keep regression check as ERROR
+          # 4) Keep regression check as ERROR
           raise_new = "raise Error(f'prelink regression: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           raise_warn = "print(f'PRELINK-REGRESSION-WARN: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           hit3 = 0
@@ -345,7 +417,7 @@ jobs:
                   s.write_text(txt)
                   hit3 += 1
                   print('regression check restored to ERROR:', s)
-          print(f'layout push: {hit} | reverted -O2: {hit2} | regression: {hit3}')
+          print(f'layout push: {hit} | segmented: {hit4} | reverted -O2: {hit2} | regression: {hit3}')
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
       # UniXNU already checked out above, skip duplicate
@@ -669,7 +741,7 @@ jobs:
           path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
           key: ${{ steps.data-seed-cache.outputs.cache-primary-key }}
       - name: enable usb debug serial mode
-        if: ${{ inputs.usb_debug && !inputs.root_image_only }}
+        if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
           python3 - <<'PY'
@@ -780,7 +852,7 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: images-${{ inputs.os }}${{ inputs.usb_debug && '-usb-debug' || '' }}
+          name: images-${{ inputs.os }}-usb-debug
           retention-days: 7
           if-no-files-found: error
           path: |
