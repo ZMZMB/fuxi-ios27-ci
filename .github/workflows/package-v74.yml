@@ -271,20 +271,17 @@ jobs:
                   print('layout instrumented:', p)
           print('layout instrumentation files:', hit)
           PY
-          # Round 52: -Os -fno-inline-functions (NOT -fno-inline!).
-          # Round 51 used -fno-inline which broke: mbufq_* are 'inline' keyword
-          # functions in headers (C99: no standalone copy emitted, relies on
-          # inlining) -> -fno-inline blocks inlining AND no copy -> link error.
-          # -fno-inline-functions only blocks AUTO-inlining of regular functions,
-          # preserves 'inline' keyword semantics. Also add -fno-merge-functions
-          # to prevent ICF (identical code folding) which could alias symbols.
+          # Round 53: -Os -fno-inline-functions only.
+          # Round 52 added -fno-merge-functions which is GCC-only (Clang rejects it).
+          # Clang doesn't do compiler-level ICF anyway (that's a linker feature).
           python3 - <<'PY'
           import pathlib
           old_global = 'CFLAGS_EXTRA="$EXTRA_CFLAGS -Oz"'
           old_os = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os"'
           old_os_noinline = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline"'
+          old_round52 = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline-functions -fno-merge-functions"'
           plain = 'CFLAGS_EXTRA="$EXTRA_CFLAGS"'
-          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline-functions -fno-merge-functions"'
+          target = 'CFLAGS_EXTRA="$EXTRA_CFLAGS" CFLAGS_DEVELOPMENTARM64="-Os -fno-inline-functions"'
           hit = 0
           for s in pathlib.Path('.').rglob('build-xnu-4k-baseline.sh'):
               txt = s.read_text()
@@ -293,6 +290,8 @@ jobs:
               txt = ''.join(lines)
               if old_global in txt:
                   txt = txt.replace(old_global, target, 1)
+              elif old_round52 in txt:
+                  txt = txt.replace(old_round52, target, 1)
               elif old_os_noinline in txt:
                   txt = txt.replace(old_os_noinline, target, 1)
               elif old_os in txt:
@@ -301,7 +300,7 @@ jobs:
                   txt = txt.replace(plain, target, 1)
               s.write_text(txt)
               hit += 1
-              print('make-arg -Os -fno-inline-functions -fno-merge-functions applied to', s)
+              print('make-arg -Os -fno-inline-functions applied to', s)
           raise_new = "raise Error(f'prelink regression: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           raise_warn = "print(f'PRELINK-REGRESSION-WARN: {kind} {owner} original {original}, {count} sites (allowed {allowed})')"
           hit2 = 0
