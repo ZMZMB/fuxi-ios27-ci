@@ -425,6 +425,28 @@ jobs:
           print(f'layout push: {hit} | segmented: {hit4} | reverted -O2: {hit2} | regression: {hit3}')
           PY
           echo 'baseband overlay installed: 56 sources + 1 build script + patches + board.toml (modem TUs now compiled at -Oz)'
+      # Round 58: -O2 is the ONLY optimization level that boots on the real device.
+      # The baseband overlay forces -Oz for every board TU and the wifi-v73 overlay
+      # forces -Os for ath12k; both break prelink fixup sites -> fileset panic
+      # ("original component called an unmapped kernel function"), which happens
+      # BEFORE console/USB-debug init (v86 = -O2 boots and gives COM9; run50 and
+      # round56 = -Oz/-Os die right after loader hand-off, no logo, no serial).
+      # Keep every overlay source/arg (modem stack + button/power/thermal fixes)
+      # and only restore the optimization level, so this round changes exactly ONE
+      # variable versus round 56.
+      - name: Round 58 - restore -O2 for all board TUs
+        if: ${{ !inputs.root_image_only }}
+        run: |
+          set -euo pipefail
+          for s in UniXNU-fuxi/scripts/build-fuxi-touch-hid-27.py UniXNU-fuxi/scripts/build-ath12k-wifi.py; do
+            [ -f "$s" ] || { echo "skip (absent): $s"; continue; }
+            before=$(grep -c -e '-Oz' -e '-Os' "$s" || true)
+            sed -i "s/'-Oz'/'-O2'/g; s/'-Os'/'-O2'/g; s/ -Oz / -O2 /g; s/ -Os / -O2 /g" "$s"
+            after=$(grep -c -e '-Oz' -e '-Os' "$s" || true)
+            echo "== $s : -Oz/-Os before=$before after=$after"
+            grep -n -e "'-O2'" -e ' -O2 ' "$s" | head -5 || true
+          done
+          echo 'board TUs restored to -O2 (baseband sources and kernel_args unchanged)'
       # UniXNU already checked out above, skip duplicate
       - uses: actions/checkout@v4
         with:
