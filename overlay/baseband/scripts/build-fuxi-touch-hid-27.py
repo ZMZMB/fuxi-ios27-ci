@@ -468,7 +468,8 @@ def main():
         fts_refer / 'FtsTouchCore.c',
         geni_spi_dir / 'GeniSpi.c',
         pkg / 'QcomRpmh.c',
-        pkg / 'BootWatchdogPolicy.c',
+        # BootWatchdogPolicy.c: already compiled by main make build into
+        # libShengSourceStorage.a; compiling again here causes duplicate symbols.
     ):
         dst = OUT / (src.stem + '.o')
         compile_from_record(c_rec, src, dst, extra=touch_inc, is_cpp=False)
