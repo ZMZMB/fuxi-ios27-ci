@@ -25,6 +25,10 @@ on:
         description: "Use USB CDC-ACM serial debug log (qcom-usb-debug=1) instead of native Apple USB Device mode (usb=1)"
         type: boolean
         default: false
+      baseband:
+        description: "Install the baseband overlay (modem drivers, CommCenter fixups, baseband DT + kernel args)"
+        type: boolean
+        default: false
       absinthe_relay:
         description: "Optional Mac LAN Absinthe relay host[:port] for Apple ID / iCloud login (e.g. 192.168.43.116:16969)"
         type: string
@@ -112,6 +116,7 @@ jobs:
           ! grep -q -- '-O2' "$D/scripts/build-ath12k-wifi.py"
           echo 'wifi-v73 join state machine installed; Ath12k -Os layout guard; 650 native audio untouched'
       - name: install baseband overlay (11/11 bring-up)
+        if: ${{ inputs.baseband }}
         run: |
           set -euo pipefail
           O=ci/overlay/baseband
