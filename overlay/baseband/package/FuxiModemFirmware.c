@@ -6,6 +6,12 @@
 // - any other path: a file on a mounted volume (such as adsp.mbn installed by the owner below /private/var/firmware), read through VFS.
 // Plain reads on the caller's thread: the ADSP thread is the only caller and it runs no interrupt work, so a slow read only delays that
 // bring-up.
+
+// Forward-declare uthread_t so mount_internal.h (pulled in via sys/proc.h)
+// compiles standalone in build-fuxi-touch-hid-27.py (which lacks the full
+// osfmk include chain).  C11 allows duplicate typedefs of the same type.
+typedef struct uthread *uthread_t;
+
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/proc.h>

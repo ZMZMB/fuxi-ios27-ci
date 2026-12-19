@@ -2,6 +2,12 @@
 // Explicit temporary bring-up policy for an unavailable watchdog backend and
 // heavy first-boot daemons (watchdogd, fairplayd.A2, adid, etc.).
 // Runs after writable scratch Data mounts, before the unchanged launchd exec.
+
+// Forward-declare uthread_t so mount_internal.h (pulled in via sys/proc.h)
+// compiles standalone in build-fuxi-touch-hid-27.py (which lacks the full
+// osfmk include chain).  C11 allows duplicate typedefs of the same type.
+typedef struct uthread *uthread_t;
+
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
