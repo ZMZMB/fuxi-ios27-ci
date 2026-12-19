@@ -119,7 +119,7 @@ jobs:
           grep -q -- '-Os' "$D/scripts/build-ath12k-wifi.py"
           ! grep -q -- '-O2' "$D/scripts/build-ath12k-wifi.py"
           echo 'wifi-v73 join state machine installed; Ath12k -Os layout guard; 650 native audio untouched'
-      - name: install baseband overlay (Round 61: full overlay + __DATA fix + __DATA_DIRTY for collection)
+      - name: "install baseband overlay (Round 61 full overlay + __DATA fix + __DATA_DIRTY)"
 
         if: ${{ inputs.baseband }}
 
@@ -669,8 +669,8 @@ jobs:
 
           PY
 
-          echo 'baseband overlay installed (Round 60): 56 sources + layout patch + board.toml + __DATA naming fix'
-Round 58 - restore -O2 for all board TUs
+          echo 'baseband overlay installed (Round 61)'
+      - name: Round 58 - restore -O2 for all board TUs
         if: ${{ !inputs.root_image_only }}
         run: |
           python3 - <<'PY'
