@@ -18,6 +18,7 @@ typedef unsigned int gid_t;
 typedef unsigned long size_t;
 typedef int int32_t;
 typedef unsigned int uint32_t;
+typedef long long int64_t;
 typedef unsigned long long uint64_t;
 
 struct unlink_args { user_addr_t path; };
@@ -194,7 +195,7 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  struct fstat64_args sa = {.fd = fd, .ub = scratch + 0x800};
  struct stat64 st = {0};
  if ((error = sys_fstat64(p, &sa, &result)) || (error = copyin(sa.ub, &st, sizeof(st)))) goto done;
- if (st.st_uid != 0 || st.st_gid != 0 || !S_ISREG(st.st_mode) || (st.st_mode & 0777) != 0644 || st.st_size != (off_t)(strlen(policy)))
+ if (st.st_uid != 0 || st.st_gid != 0 || !S_ISREG(st.st_mode) || (st.st_mode & 0777) != 0644 || st.st_size != (int64_t)strlen(policy))
   error = EINVAL;
 done:
  if (fd >= 0) {
