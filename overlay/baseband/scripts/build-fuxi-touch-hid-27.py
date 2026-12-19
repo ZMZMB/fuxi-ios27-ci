@@ -152,7 +152,9 @@ def compile_from_record(rec, src, dst, extra=(), is_cpp=True):
         i += 1
     # round 70 (ios-fuxi verbatim): -Oz for every board object; the iris VPU code (~100 KiB)
     # no longer fits below the collection data at -O2/-Os.
-    cmd += ['-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only']
+    cmd += ['-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+            '-Wno-macro-redefined',  # BSD sys/param.h vs Mach kern/sched.h both define MAXPRI
+            '-mgeneral-regs-only']
     if is_cpp:
         cmd += ['-Wno-c99-designator', '-Wno-reorder-init-list',
                 '-Wno-deprecated-enum-enum-conversion', '-Wno-unnecessary-virtual-specifier']
