@@ -2,19 +2,73 @@
 // Explicit temporary bring-up policy for an unavailable watchdog backend and
 // heavy first-boot daemons (watchdogd, fairplayd.A2, adid, etc.).
 // Runs after writable scratch Data mounts, before the unchanged launchd exec.
+//
+// Standalone-compile safe: zero XNU includes. All types/functions forward-declared
+// so build-fuxi-touch-hid-27.py can compile this without BSD/Mach header conflicts
+// (copyinstr clash between libkern.h and misc_protos.h, MAXPRI, uthread_t, etc.).
 
-// Forward-declare uthread_t so mount_internal.h (pulled in via sys/proc.h)
-// compiles standalone in build-fuxi-touch-hid-27.py (which lacks the full
-// osfmk include chain).  C11 allows duplicate typedefs of the same type.
-typedef struct uthread *uthread_t;
+// ---- forward decls (match XNU signatures) ----
+typedef struct proc *proc_t;
+typedef long user_ssize_t;
+typedef unsigned long user_addr_t;
+typedef long off_t;
+typedef unsigned int mode_t;
+typedef unsigned int uid_t;
+typedef unsigned int gid_t;
+typedef unsigned long size_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
+typedef unsigned long long uint64_t;
 
-#include <sys/param.h>
-#include <sys/systm.h>
-#include <sys/proc.h>
-#include <sys/sysproto.h>
-#include <sys/fcntl.h>
-#include <sys/stat.h>
-#include <pexpert/pexpert.h>
+struct unlink_args { user_addr_t path; };
+struct mkdir_args { user_addr_t path; int mode; };
+struct open_args { user_addr_t path; int flags; int mode; };
+struct write_args { int fd; user_addr_t cbuf; user_addr_t nbyte; };
+struct fchown_args { int fd; uid_t uid; gid_t gid; };
+struct fchmod_args { int fd; mode_t mode; };
+struct fsync_args { int fd; };
+struct fstat64_args { int fd; user_addr_t ub; };
+struct close_args { int fd; };
+
+struct stat64 {
+  uint32_t st_dev; uint32_t st_mode; uint32_t st_nlink;
+  uint64_t st_ino; uid_t st_uid; gid_t st_gid;
+  int64_t st_atime; int64_t st_mtime; int64_t st_ctime;
+  int64_t st_size; // simplified — only fields we read
+  char __pad[200];  // generous padding; only st_uid/st_gid/st_mode/st_size used
+};
+
+extern int copyout(const void *kaddr, user_addr_t uaddr, size_t len);
+extern int copyin(user_addr_t uaddr, void *kaddr, size_t len);
+extern size_t strlen(const char *s);
+extern void *memcpy(void *dst, const void *src, size_t n);
+extern size_t strlcat(char *dst, const char *src, size_t size);
+extern int printf(const char *fmt, ...);
+extern int PE_parse_boot_argn(const char *name, void *arg, int size);
+
+extern int unlink(proc_t p, struct unlink_args *uap, int32_t *retval);
+extern int mkdir(proc_t p, struct mkdir_args *uap, int32_t *retval);
+extern int open(proc_t p, struct open_args *uap, int32_t *retval);
+extern int write(proc_t p, struct write_args *uap, user_ssize_t *retval);
+extern int fchown(proc_t p, struct fchown_args *uap, int32_t *retval);
+extern int fchmod(proc_t p, struct fchmod_args *uap, int32_t *retval);
+extern int fsync(proc_t p, struct fsync_args *uap, int32_t *retval);
+extern int sys_fstat64(proc_t p, struct fstat64_args *uap, int32_t *retval);
+extern int sys_close(proc_t p, struct close_args *uap, int32_t *retval);
+
+// ---- constants ----
+#define ENOENT  2
+#define EEXIST  17
+#define EIO     5
+#define EINVAL  22
+#define O_WRONLY  0x0001
+#define O_CREAT   0x0200
+#define O_TRUNC   0x0400
+#define O_NOFOLLOW 0x0100
+#define O_EXCL    0x0800
+#define S_IFMT   0170000
+#define S_IFREG  0100000
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 
 static const char policy_head[] =
  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
