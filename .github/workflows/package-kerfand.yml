@@ -58,6 +58,17 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
+      # CI repo checkout: provides ci/.github/scripts/apply-8plus256.py, which
+      # adapts the upstream tree to our 8 GB RAM / 256 GB UFS device (80 GiB
+      # userdata window) and pins the matching a740 GPU firmware. Without it the
+      # tree keeps Kerfand's native 224 GiB layout + 119 GiB seed, which does not
+      # fit the 80 GiB slice the device actually has.
+      - uses: actions/checkout@v4
+        with:
+          path: ci
+      - name: apply 8+256 device adaptations
+        working-directory: UniXNU-fuxi
+        run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
@@ -108,10 +119,14 @@ jobs:
               raise SystemExit('Set repository secret FUXI_A740_ZAP_MBN_B64 to the base64-encoded Xiaomi 13 a740_zap.mbn.')
           blob = base64.b64decode(raw_b64)
           expected_bytes = 12088
-          expected_sha = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'
+          # Both ZAP builds of the same Xiaomi 13 a740_zap.mbn are accepted:
+          #   e940d474...  our own device dump (the 8+256 one, pinned by apply-8plus256.py)
+          #   4d6dc27c...  upstream Mrioosts' dump
+          accepted = {'e940d474f755db3da655fcdd69a24c35d306e588b22121eb1505d7a5c132fe61',
+                      '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'}
           actual_sha = hashlib.sha256(blob).hexdigest()
-          if len(blob) != expected_bytes or actual_sha != expected_sha:
-              raise SystemExit(f'FUXI_A740_ZAP_MBN_B64 mismatch: got {len(blob)} bytes sha256={actual_sha}, want {expected_bytes} bytes sha256={expected_sha}')
+          if len(blob) != expected_bytes or actual_sha not in accepted:
+              raise SystemExit(f'FUXI_A740_ZAP_MBN_B64 mismatch: got {len(blob)} bytes sha256={actual_sha}, want one of {sorted(accepted)}')
           dest = Path(os.environ['RUNNER_TEMP']) / 'fuxi-gpu/a740_zap.mbn'
           dest.parent.mkdir(parents=True, exist_ok=True)
           dest.write_bytes(blob)
@@ -178,7 +193,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
-          key: fuxi-data-seed-${{ inputs.os }}-119gib-v1
+          key: fuxi-data-seed-${{ inputs.os }}-60gib-v1
       - name: data seed
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
@@ -192,7 +207,7 @@ jobs:
             --os "${{ inputs.os }}" \
             --output "$data_dir/fuxi-data.dbr" \
             --report "$data_dir/fuxi-data.json" \
-            --gib 119 \
+            --gib 60 \
             --reuse \
             --skip-setup \
             --update-defconfig configs/fuxi_defconfig \
