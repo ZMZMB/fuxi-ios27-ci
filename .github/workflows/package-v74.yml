@@ -469,20 +469,16 @@ jobs:
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
+          # Kerfand tree's build-fuxi-gpu-addon.py only builds the GPU+WiFi addon
+          # and owner trust bundle. It has NO --audio/--camera/--bluetooth/--appsync/
+          # --appleid/--os-bluetoothd/--os-bt-audio-plugin/--os-appsync-root and no
+          # --anisetted-bin/--fpengine-bin/--absinthe-relay (those are Mrioosts-only
+          # extensions). appleid/anisetted/bluetooth/appsync are staged independently
+          # by unixnu release from board.toml, not through this script. Pass only the
+          # Kerfand-supported argument set.
           extra=()
           if [ "${{ inputs.root_image }}" = "true" ]; then
             extra+=(--keep-dmg)
-          fi
-          if [ -n "${{ inputs.absinthe_relay }}" ]; then
-            extra+=(--absinthe-relay "${{ inputs.absinthe_relay }}")
-          fi
-          if [ -f "$RUNNER_TEMP/fuxi-anisetted" ] && [ ! -f "$RUNNER_TEMP/fuxi-fpengine" ]; then
-            extra+=(--anisetted-bin "$RUNNER_TEMP/fuxi-anisetted")
-          elif [ -f "$RUNNER_TEMP/fuxi-anisetted" ]; then
-            echo "skip --anisetted-bin: fpengine owns :6969 (port conflict)"
-          fi
-          if [ -f "$RUNNER_TEMP/fuxi-fpengine" ] && [ -d "$RUNNER_TEMP/fp-engines" ]; then
-            extra+=(--fpengine-bin "$RUNNER_TEMP/fuxi-fpengine" --fp-engines-dir "$RUNNER_TEMP/fp-engines")
           fi
           assets="../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/os-assets"
           python3 scripts/build-fuxi-gpu-addon.py \
@@ -492,16 +488,8 @@ jobs:
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
             --wifi \
-            --audio \
-            --camera \
-            --bluetooth \
-            --appsync \
-            --appleid \
             --os "${{ inputs.os }}" \
             --os-launchd-plist "$assets/os-launchd.plist" \
-            --os-bluetoothd "$assets/bluetoothd" \
-            --os-bt-audio-plugin "$assets/BTAudioHALPlugin.driver" \
-            --os-appsync-root "$assets/appsync" \
             "${extra[@]}"
       - name: check rust metal bridge output
         id: bridge-output
