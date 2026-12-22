@@ -558,11 +558,20 @@ jobs:
           import pathlib, tomllib
           p = pathlib.Path('board.toml')
           text = p.read_text()
+          # Kerfand tree already ships "qcom-usb-debug=1" active (and keeps
+          # "usb=1" / "qcom-usb-ctl=1" commented out). qcom-usb-ctl defaults
+          # to 1 in the kernel, so only qcom-usb-debug is needed for COM9
+          # serial logs. Accept either tree: activate qcom-usb-debug if it is
+          # already present, else fall back to the Mrioosts usb=1 -> qcom pair.
           old = '  "usb=1",\n'
           new = '  "qcom-usb-debug=1",\n  "qcom-usb-ctl=1",\n'
-          if old not in text:
-              raise SystemExit('Expected "usb=1" in board.toml kernel_args')
-          text = text.replace(old, new, 1)
+          if '  "qcom-usb-debug=1",\n' in text:
+              print('qcom-usb-debug already active (Kerfand tree); no usb arg swap needed')
+          elif old in text:
+              text = text.replace(old, new, 1)
+              print('swapped usb=1 -> qcom-usb-debug/ctl (Mrioosts tree)')
+          else:
+              raise SystemExit('No "usb=1" nor active "qcom-usb-debug=1" in board.toml kernel_args')
           # Force the one-shot data reset: without it the stale seed header makes
           # the kernel skip cluster attach and the device never reaches SpringBoard.
           anchor = '  "data-persist=2",\n'
