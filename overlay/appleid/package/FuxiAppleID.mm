@@ -1512,10 +1512,109 @@ static void fuxi_install_torch_hooks(void) {
     }
 }
 
+static NSDictionary *fuxi_loc_compute_cohort_map(id self, SEL _cmd, id graph) {
+    (void)self; (void)_cmd; (void)graph;
+    return @{};
+}
+
+static void fuxi_loc_enable_auto_cohort(id self, SEL _cmd, id path) {
+    (void)self; (void)_cmd; (void)path;
+}
+
+static void fuxi_install_locationd_hooks(void) {
+    dlopen("/System/Library/PrivateFrameworks/LocationSupport.framework/LocationSupport", RTLD_NOW);
+    Class cls = objc_getClass("CLAutoCohortUtilities");
+    int hooked = 0;
+    if (cls) {
+        Class meta = object_getClass((id)cls);
+        Method m1 = class_getClassMethod(cls, sel_registerName("computeAutoCohortMapWithStarterGraph:"));
+        if (m1) {
+            method_setImplementation(m1, (IMP)fuxi_loc_compute_cohort_map);
+            hooked++;
+        } else if (meta) {
+            class_addMethod(meta, sel_registerName("computeAutoCohortMapWithStarterGraph:"), (IMP)fuxi_loc_compute_cohort_map, "@@:@");
+            hooked++;
+        }
+        Method m2 = class_getClassMethod(cls, sel_registerName("enableAutoCohortingForProcessAtPath:"));
+        if (m2) {
+            method_setImplementation(m2, (IMP)fuxi_loc_enable_auto_cohort);
+            hooked++;
+        }
+    }
+    int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+    if (fd >= 0) {
+        char buf[96];
+        int n = snprintf(buf, sizeof buf, "[fuxi-loc] CLAutoCohortUtilities disabled (cls=%d hooked=%d)\n", cls != Nil, hooked);
+        if (n > 0) (void)write(fd, buf, (size_t)n);
+        close(fd);
+    }
+}
+
+typedef struct FuxiFrameRateRange {
+    float minimum;
+    float maximum;
+    float preferred;
+} FuxiFrameRateRange;
+
+static inline FuxiFrameRateRange fuxi_lift_120(FuxiFrameRateRange r) {
+    // Only lift explicit active animation frame rates (20..119 Hz, e.g. 30 Hz scroll/page-dot tail).
+    // Never touch preferred == 0 (default/auto) or <= 15 Hz (idle/1 Hz clock).
+    if (r.preferred >= 20.0f && r.preferred < 120.0f) {
+        r.minimum = 120.0f;
+        r.maximum = 120.0f;
+        r.preferred = 120.0f;
+    }
+    return r;
+}
+
+static void (*gOrigDLSetRange)(id, SEL, FuxiFrameRateRange);
+static void fuxi_dl_set_range(id self, SEL _cmd, FuxiFrameRateRange r) {
+    if (gOrigDLSetRange) gOrigDLSetRange(self, _cmd, fuxi_lift_120(r));
+}
+
+static void (*gOrigAnimSetRange)(id, SEL, FuxiFrameRateRange);
+static void fuxi_anim_set_range(id self, SEL _cmd, FuxiFrameRateRange r) {
+    if (gOrigAnimSetRange) gOrigAnimSetRange(self, _cmd, fuxi_lift_120(r));
+}
+
+static void (*gOrigUILinkSetRange)(id, SEL, FuxiFrameRateRange);
+static void fuxi_uilink_set_range(id self, SEL _cmd, FuxiFrameRateRange r) {
+    if (gOrigUILinkSetRange) gOrigUILinkSetRange(self, _cmd, fuxi_lift_120(r));
+}
+
+static void (*gOrigDLSetFps)(id, SEL, NSInteger);
+static void fuxi_dl_set_fps(id self, SEL _cmd, NSInteger fps) {
+    if (fps >= 20 && fps < 120) fps = 120;
+    if (gOrigDLSetFps) gOrigDLSetFps(self, _cmd, fps);
+}
+
+static void fuxi_install_springboard_120hz_hooks(void) {
+    SEL selRange = sel_registerName("setPreferredFrameRateRange:");
+    SEL selFps = sel_registerName("setPreferredFramesPerSecond:");
+    if (Class c = objc_getClass("CADisplayLink")) {
+        if (Method m = class_getInstanceMethod(c, selRange))
+            gOrigDLSetRange = (void (*)(id, SEL, FuxiFrameRateRange))method_setImplementation(m, (IMP)fuxi_dl_set_range);
+        if (Method m = class_getInstanceMethod(c, selFps))
+            gOrigDLSetFps = (void (*)(id, SEL, NSInteger))method_setImplementation(m, (IMP)fuxi_dl_set_fps);
+    }
+    if (Class c = objc_getClass("CAAnimation")) {
+        if (Method m = class_getInstanceMethod(c, selRange))
+            gOrigAnimSetRange = (void (*)(id, SEL, FuxiFrameRateRange))method_setImplementation(m, (IMP)fuxi_anim_set_range);
+    }
+    if (Class c = objc_getClass("UIUpdateLink") ?: objc_getClass("_UIUpdateLink")) {
+        if (Method m = class_getInstanceMethod(c, selRange))
+            gOrigUILinkSetRange = (void (*)(id, SEL, FuxiFrameRateRange))method_setImplementation(m, (IMP)fuxi_uilink_set_range);
+    }
+}
+
 __attribute__((constructor)) static void fuxi_appleid_init(void) {
     const char *prog = getprogname();
     gLog = os_log_create("org.unixnu.fuxi.appleid", "compat");
     if (!prog) return;
+    if (!strcmp(prog, "locationd")) {
+        fuxi_install_locationd_hooks();
+        return;
+    }
     if (!strcmp(prog, "mobileactivationd")) {
         gRoles = kRoleActivation;
     } else if (!strcmp(prog, "akd")) {
@@ -1541,6 +1640,7 @@ __attribute__((constructor)) static void fuxi_appleid_init(void) {
     } else if (!strcmp(prog, "SpringBoard")) {
         gRoles = kRoleTorch;
         fuxi_install_torch_hooks();
+        fuxi_install_springboard_120hz_hooks();
     }
     if (gRoles != kRoleNone) {
         os_log(gLog, "FuxiAppleID: loaded in %{public}s roles=0x%x", prog, gRoles);
