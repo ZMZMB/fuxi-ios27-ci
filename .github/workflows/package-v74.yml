@@ -415,16 +415,17 @@ jobs:
             echo "no appleid overlay, keeping upstream"
           fi
           # fpengine build scripts + source (from Kerfand/SadNut repo, missing from Mrioosts fork)
+          # Upstream build-fuxi-gpu-addon.py is Kerfand's (no Mrioosts --anisetted-bin anchor),
+          # so the two Mrioosts-targeted fpengine patch scripts cannot apply. fpengine is
+          # optional (gated by FP_ENGINES_URL downstream), so install builders only and skip patches.
           if [ -d ci/overlay/fuxi-scripts ]; then
             install -m 0755 ci/overlay/fuxi-scripts/extract-fp-engines.py UniXNU-fuxi/scripts/extract-fp-engines.py
             install -m 0755 ci/overlay/fuxi-scripts/build-fuxi-fpengine.py UniXNU-fuxi/scripts/build-fuxi-fpengine.py
             install -m 0644 ci/overlay/fuxi-scripts/fuxi-fpengine.mm UniXNU-fuxi/package/fuxi-fpengine.mm
             # Patch Mrioosts build-fuxi-gpu-addon.py to accept --fpengine-bin / --fp-engines-dir
-            python3 ci/overlay/fuxi-scripts/patch-gpu-addon-fpengine.py UniXNU-fuxi/scripts/build-fuxi-gpu-addon.py
-            # Patch Mrioosts build-appleid-userspace.py to add fpengine codesign + launchd stage
-            # (Mrioosts 版有 anisette stage 但缺 fpengine，SadNut 版有 fpengine 但缺 anisette — patch 合并两者)
-            python3 ci/overlay/fuxi-scripts/patch-appleid-fpengine.py UniXNU-fuxi/scripts/build-appleid-userspace.py
-            echo "fpengine scripts overlay patched (fpengine owns :6969; anisetted job skipped)"
+            # SKIP patch-gpu-addon-fpengine.py / patch-appleid-fpengine.py:
+            # they target Mrioosts-only --anisetted-bin anchors absent in Kerfand's scripts.
+            echo "fpengine builders installed; Mrioosts-targeted patches skipped (Kerfand tree)"
           fi
       - name: check CoreADI fp-engines config
         id: fp-engines-check
