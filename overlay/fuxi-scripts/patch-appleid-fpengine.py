@@ -17,9 +17,22 @@ new_arg = old_arg + """
     parser.add_argument('--fp-engines-dir', type=Path, default=None, help='Optional directory containing libCoreADI.so / libstoreapi.so / libCoreFP.so / libCoreLSKD.so')"""
 
 if old_arg not in src:
-    print("FAIL: cannot locate --anisetted-bin argparse")
-    sys.exit(1)
-src = src.replace(old_arg, new_arg)
+    # Be resilient to line-ending / whitespace drift: match the argparse line by prefix.
+    import re
+    m = re.search(r"^[ \t]*parser\.add_argument\(['\"]--anisetted-bin['\"].*?\)\s*$", src, re.M)
+    if m:
+        actual = m.group(0).strip()
+        print("WARN: exact --anisetted-bin anchor missed; using tolerant match: " + actual[:120])
+        old_arg = actual
+        new_arg = old_arg + """
+    parser.add_argument('--fpengine-bin', type=Path, default=None, help='Optional prebuilt arm64 fuxi-fpengine executable (FairPlay/CoreADI signing engine)')
+    parser.add_argument('--fp-engines-dir', type=Path, default=None, help='Optional directory containing libCoreADI.so / libstoreapi.so / libCoreFP.so / libCoreLSKD.so')"""
+    else:
+        print("FAIL: cannot locate --anisetted-bin argparse; actual anisetted lines:")
+        for _ln in src.splitlines():
+            if 'anisetted' in _ln: print("   ", _ln[:160])
+        sys.exit(1)
+src = src.replace(old_arg, new_arg, 1)
 
 # 2. 在 anisette stage 结束后 + report 生成前，注入 fpengine stage
 old_block = """        job_path = daemons_dir / 'org.unixnu.fuxi.anisetted.plist'
