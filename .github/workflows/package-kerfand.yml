@@ -108,6 +108,24 @@ jobs:
           cp "$src" "$dst"
           grep -q '19 <= tracked <= 28' "$dst" || { echo "copy failed"; exit 1; }
           echo "rust-pac-rewrite.py: upstream outlined tail-call classifier installed"
+      # Kerfand/UniXNU also forked an older scripts/unixnu/kernel.py: archive and
+      # runtime commands are resolved only under <tree>/scripts, so board.toml's
+      # "device:scripts/..." entries turn into <tree>/scripts/device:scripts/...
+      # and preflight aborts with "Build inputs missing". Port the two upstream
+      # device: resolution hunks (build + preflight) from Mrioosts/UniXNU while
+      # keeping Kerfand's 16 KiB page-size support intact (see patch-kernel.py).
+      # Switching the whole UniXNU checkout to Mrioosts/UniXNU is NOT an option:
+      # it pins GopFramebuffer 2bb3503 (no startDirect -> DPU anchor failure) and
+      # lacks QcomSdx70Baseband, i.e. Kerfand's native baseband.
+      - name: sync unixnu kernel preflight (device: scripts)
+        run: |
+          src=ci/.github/scripts/unixnu-kernel.py
+          dst=UniXNU/scripts/unixnu/kernel.py
+          python3 -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" "$src"
+          grep -q "raw.startswith('device:')" "$src" || { echo "pinned kernel.py missing device: support"; exit 1; }
+          grep -q 'XNU_ARM64_16K_PAGES' "$src" || { echo "pinned kernel.py lost Kerfand page-size support"; exit 1; }
+          cp "$src" "$dst"
+          echo "unixnu/kernel.py: device: script resolution installed, page-size support preserved"
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
