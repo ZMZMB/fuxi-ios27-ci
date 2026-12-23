@@ -94,6 +94,20 @@ jobs:
                   UniXNU/profiles/os/ios-27.0.1-24A446-v57ap
           ls -l UniXNU/profiles/os/ios-27.0.1-24A446-v57ap
           test -f UniXNU/profiles/os/ios-27.0.1-24A446-v57ap/profile.toml
+      # Kerfand/UniXNU's rust-pac-rewrite.py is one generation behind the upstream
+      # (Mrioosts/UniXNU) classifier: it rejects arm64e outlined tail-call thunks
+      # using x19..x28 and aborts the gpu-addon step with
+      #   "FAIL-CLOSED: unclassified br x23 ... in _OUTLINED_FUNCTION_38".
+      # Take the upstream script from our pinned CI checkout (no network fetch,
+      # no floating ref) so the bridge's PAC rewrite succeeds on llvm 23 / rust 1.98.
+      - name: sync rust-pac-rewrite (outlined tail-call fix)
+        run: |
+          src=ci/.github/scripts/rust-pac-rewrite.py
+          dst=UniXNU/scripts/rust-pac-rewrite.py
+          grep -q '19 <= tracked <= 28' "$src" || { echo "pinned PAC script missing upstream fix"; exit 1; }
+          cp "$src" "$dst"
+          grep -q '19 <= tracked <= 28' "$dst" || { echo "copy failed"; exit 1; }
+          echo "rust-pac-rewrite.py: upstream outlined tail-call classifier installed"
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
