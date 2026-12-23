@@ -83,6 +83,17 @@ jobs:
         with:
           ref: kerfand-v86base-1219
           path: ci
+      # Mrioosts/UniXNU ships profiles/os/ios-27.0.1-24A446-v57ap as a symlink
+      # into UniXNU-fuxi/os-profiles/ (board.toml os_profile). Kerfand/UniXNU
+      # lacks it, so `unixnu --os ios-27.0.1-24A446-v57ap` fails with
+      # "expected one of ipados-... / macos-27". Recreate the link so the
+      # fuxi-specific OS profile is visible next to Kerfand's profiles.
+      - name: link fuxi OS profile into UniXNU
+        run: |
+          ln -sfn ../../../UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap \
+                  UniXNU/profiles/os/ios-27.0.1-24A446-v57ap
+          ls -l UniXNU/profiles/os/ios-27.0.1-24A446-v57ap
+          test -f UniXNU/profiles/os/ios-27.0.1-24A446-v57ap/profile.toml
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
