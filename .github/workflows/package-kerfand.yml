@@ -136,6 +136,12 @@ jobs:
           grep -q 'XNU_ARM64_16K_PAGES' "$src" || { echo "pinned kernel.py lost Kerfand page-size support"; exit 1; }
           cp "$src" "$dst"
           echo "unixnu/kernel.py: device: script resolution installed, page-size support preserved"
+      - name: sync ShengUfs fuxi kit package discovery
+        run: |
+          python3 ci-run/.github/kerfand-overlays/patch-sheng-kit-discovery.py \
+            --target UniXNU/scripts/build-sheng-source-storage.py
+          python3 -m py_compile UniXNU/scripts/build-sheng-source-storage.py
+          grep -q "fuxi kit package discovery" UniXNU/scripts/build-sheng-source-storage.py
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
