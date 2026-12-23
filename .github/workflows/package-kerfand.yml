@@ -71,8 +71,13 @@ jobs:
       # userdata window) and pins the matching a740 GPU firmware. Without it the
       # tree keeps Kerfand's native 224 GiB layout + 119 GiB seed, which does not
       # fit the 80 GiB slice the device actually has.
+      # Explicit ref: the matching branch carries the trimmed script (no
+      # fuxi-modem=1 / baseband fw-mount overlay), since baseband is now
+      # Kerfand-native. The default (main) copy is the old v86 recipe and
+      # fails on the missing "interrupt-masked-debug-mode=0" anchor.
       - uses: actions/checkout@v4
         with:
+          ref: kerfand-v86base-1219
           path: ci
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
