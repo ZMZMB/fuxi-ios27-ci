@@ -117,7 +117,7 @@ jobs:
       # Switching the whole UniXNU checkout to Mrioosts/UniXNU is NOT an option:
       # it pins GopFramebuffer 2bb3503 (no startDirect -> DPU anchor failure) and
       # lacks QcomSdx70Baseband, i.e. Kerfand's native baseband.
-      - name: sync unixnu kernel preflight (device: scripts)
+      - name: sync unixnu kernel preflight (device-script resolution)
         run: |
           src=ci/.github/scripts/unixnu-kernel.py
           dst=UniXNU/scripts/unixnu/kernel.py
