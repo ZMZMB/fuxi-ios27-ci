@@ -29,6 +29,11 @@ on:
         description: "Device tree ref (branch/tag/sha)"
         type: string
         default: "kerfand-1222-histhermal"
+      runner_label:
+        description: "Runner pool: xcode-27/macos-26/macos-15 are arm64; fuxi-mac is the self-hosted Apple Silicon label"
+        type: choice
+        options: ["xcode-27", "macos-26", "macos-15", "fuxi-mac"]
+        default: "xcode-27"
 
 permissions:
   contents: read
@@ -39,15 +44,12 @@ concurrency:
 
 jobs:
   package:
-    # Homebrew ships NO Intel macOS bottles (only arm64_tahoe / arm64_sequoia /
-    # x86_64_linux). On macos-26-intel every brew install builds from source;
-    # llvm 23 alone starved the 4 CPU / 14 GB runner for 2h25m until GitHub
-    # reported "The hosted runner lost communication with the server".
-    # macos-26 (arm64) has native bottles for all formulae and is required.
-    # It is capacity-constrained at times: queued jobs get cancelled after
-    # ~15 min with "The job was not acquired by Runner of type hosted" —
-    # in that case simply re-dispatch; no code change is needed.
-    runs-on: macos-26
+    # Supported pools are Apple Silicon only. Intel labels must not be used:
+    # Homebrew has no Intel macOS bottles and source-building LLVM previously
+    # starved the runner until GitHub lost communication. xcode-27 carries the
+    # iOS 27 SDK; macos-26 is the verified fallback image. fuxi-mac targets a
+    # self-hosted Apple Silicon runner to avoid hosted macOS capacity queues.
+    runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
