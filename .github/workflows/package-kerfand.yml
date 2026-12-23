@@ -48,14 +48,18 @@ jobs:
           ref: ${{ inputs.device_ref }}
           path: UniXNU-fuxi
           submodules: recursive
+      # Kerfand's device-tree scripts expect the matching Kerfand/UniXNU submodule
+      # pins (GopFramebuffer 53f49cd with DPU direct-scanout, plus QcomBaseband /
+      # QcomSdx70Baseband). Mrioosts/UniXNU pins older GopFramebuffer 2bb3503 and
+      # breaks archive-22 DPU anchors — keep the whole source tree consistent.
       - uses: actions/checkout@v4
         with:
-          repository: Mrioosts/UniXNU
+          repository: Kerfand/UniXNU
           path: UniXNU
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: Mrioosts/uefi-fuxi
+          repository: Kerfand/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
       # CI repo checkout: provides ci/.github/scripts/apply-8plus256.py, which
