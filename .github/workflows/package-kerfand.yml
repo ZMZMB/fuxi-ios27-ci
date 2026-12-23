@@ -28,7 +28,7 @@ on:
       device_ref:
         description: "Device tree ref (branch/tag/sha)"
         type: string
-        default: "kerfand-1222-histhermal"
+        default: "e1df024fb1b93c299b1cc85226c94f83e9d0b2e2"
       runner_label:
         description: "Runner pool: xcode-27/macos-26/macos-15 are arm64; fuxi-mac is the self-hosted Apple Silicon label"
         type: choice
@@ -65,11 +65,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kerfand/UniXNU
+          ref: 5b388b987b412339c0678441204ba38363619811
           path: UniXNU
           submodules: recursive
       - uses: actions/checkout@v4
         with:
           repository: Kerfand/uefi-fuxi
+          ref: 524c01c8c39474c4cca837da3ba2019d6fc296d6
           path: uefi-fuxi
           submodules: recursive
       # CI repo checkout: provides ci/.github/scripts/apply-8plus256.py, which
@@ -83,8 +85,14 @@ jobs:
       # fails on the missing "interrupt-masked-debug-mode=0" anchor.
       - uses: actions/checkout@v4
         with:
-          ref: kerfand-v86base-1219
+          ref: af0f11237b3564b3d58e72501d60557c56da1304
           path: ci
+      # Overlays shipped with the workflow revision itself: rebased XNU patches
+      # and fail-closed source toggles. Keep this separate from the pinned helper
+      # branch above, whose apply-8plus256.py/kernel.py copies are immutable.
+      - uses: actions/checkout@v4
+        with:
+          path: ci-run
       # Mrioosts/UniXNU ships profiles/os/ios-27.0.1-24A446-v57ap as a symlink
       # into UniXNU-fuxi/os-profiles/ (board.toml os_profile). Kerfand/UniXNU
       # lacks it, so `unixnu --os ios-27.0.1-24A446-v57ap` fails with
@@ -131,7 +139,7 @@ jobs:
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
-      - name: reconcile 8GiB bootstrap tables with native 4K patch
+      - name: reconcile duplicate XNU patches with Kerfand native series
         run: |
           set -euo pipefail
           native=UniXNU/patches/xnu/native-4k-bootstrap-capacity.patch
@@ -158,21 +166,64 @@ jobs:
           else:
               raise SystemExit('native bootstrap size anchor not found')
           PY
+          wifi_native=""
+          for d in UniXNU/patches/xnu UniXNU/patches/xnu-12377; do
+            if [ -f "$d/native-wifi-association-event.patch" ]; then
+              wifi_native="$d/native-wifi-association-event.patch"
+              break
+            fi
+          done
+          if [ -z "$wifi_native" ]; then
+            echo "missing native-wifi-association-event.patch" >&2
+            exit 1
+          fi
+          grep -q 'KEV_IEEE80211_CLASS' "$wifi_native"
+          grep -q 'm_getcl' "$wifi_native"
+          echo "using $wifi_native for large Wi-Fi association events"
           series=UniXNU-fuxi/patches/xnu/series
           if [ -f "$series" ]; then
             python3 - "$series" <<'PY'
           import sys
           from pathlib import Path
           p = Path(sys.argv[1])
+          duplicates = {
+              'fuxi-8gib-bootstrap-tables.patch': 'native-4k-bootstrap-capacity.patch',
+              'fuxi-wifi-association-event.patch': 'native-wifi-association-event.patch',
+          }
           lines = p.read_text(encoding='utf-8').splitlines()
-          kept = [x for x in lines if x.strip() != 'fuxi-8gib-bootstrap-tables.patch']
-          if len(kept) == len(lines):
-              print('fuxi-8gib-bootstrap-tables.patch already absent from series')
-          else:
-              p.write_text('\n'.join(kept) + '\n', encoding='utf-8')
-              print('removed duplicate fuxi-8gib-bootstrap-tables.patch from series')
+          removed = set()
+          kept = []
+          for line in lines:
+              name = line.strip()
+              if name in duplicates:
+                  removed.add(name)
+              else:
+                  kept.append(line)
+          p.write_text('\n'.join(kept) + '\n', encoding='utf-8')
+          for old, native in duplicates.items():
+              if old in removed:
+                  print(f'removed duplicate {old}; Kerfand applies {native}')
+              else:
+                  print(f'{old} already absent from series')
           PY
           fi
+      - name: apply fuxi XNU overlays and stall diagnostic
+        run: |
+          set -euo pipefail
+          overlay=ci-run/.github/kerfand-overlays
+          xnu_patches=UniXNU-fuxi/patches/xnu
+          series="$xnu_patches/series"
+          for name in fuxi-bindfs-vol-uuid.patch fuxi-union-one-volume.patch; do
+            test -s "$overlay/xnu/$name"
+            grep -qx "$name" "$series"
+            cp "$overlay/xnu/$name" "$xnu_patches/$name"
+            echo "installed rebased $name"
+          done
+          grep -q 'native_reported_fsid' "$xnu_patches/fuxi-bindfs-vol-uuid.patch"
+          grep -q 'native_union_identity' "$xnu_patches/fuxi-union-one-volume.patch"
+          python3 "$overlay/enable-stall-diag.py" UniXNU-fuxi
+          grep -q 'BootProcessProbe.c' UniXNU/scripts/build-sheng-source-storage.py
+          grep -q 'fuxi_stall_diag_tick' UniXNU-fuxi/package/BootProcessProbe.c
       # Kerfand/uefi-fuxi ships a 9 GiB DRAM bank 1 (0x240000000) for 12 GB
       # devices; our 8 GB Xiaomi 13 needs the 5 GiB bank (0x13FFFF000) from the
       # verified v86 workflow. apply-8plus256.py only adapts the device tree.
