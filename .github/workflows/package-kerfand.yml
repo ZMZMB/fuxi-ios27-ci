@@ -73,6 +73,49 @@ jobs:
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
+      # Kerfand/uefi-fuxi ships a 9 GiB DRAM bank 1 (0x240000000) for 12 GB
+      # devices; our 8 GB Xiaomi 13 needs the 5 GiB bank (0x13FFFF000) from the
+      # verified v86 workflow. apply-8plus256.py only adapts the device tree.
+      - name: fuxi 8+256 dram window
+        working-directory: uefi-fuxi
+        run: |
+          f=Platforms/Xiaomi/fuxiPkg/Library/MemoryMapLib/MemoryMapLib.c
+          python3 - "$f" <<'PY'
+          import re, sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          new, n = re.subn(r'(\{"DRAM bank 1",\s*0x8C0000000,\s*)0x(?:200200000|240000000)',
+                           r'\g<1>0x13FFFF000', text)
+          if n == 0:
+              if '0x13FFFF000' in text:
+                  print('DRAM bank 1 already 0x13FFFF000')
+                  raise SystemExit(0)
+              raise SystemExit('DRAM bank 1 pattern not found: upstream MemoryMapLib.c changed, inspect manually')
+          path.write_text(new)
+          print(f'DRAM bank 1 -> 0x13FFFF000 ({n} site)')
+          PY
+      # Keep Apple ID / iCloud login pointed at our own Mac relay, not Kerfand's.
+      - name: appleid relay IP (own Mac 192.168.43.116)
+        working-directory: UniXNU-fuxi
+        run: |
+          f=package/FuxiAppleID.mm
+          if [ -f "$f" ]; then
+            python3 - "$f" <<'PY'
+          import sys
+          p = sys.argv[1]
+          t = open(p, encoding='utf-8').read()
+          n = t.count('192.168.1.25')
+          if n:
+            t = t.replace('192.168.1.25', '192.168.43.116')
+            open(p, 'w', encoding='utf-8').write(t)
+            print(f'FuxiAppleID.mm: {n} relay IP(s) switched 192.168.1.25 -> 192.168.43.116')
+          else:
+            print('FuxiAppleID.mm: no Kerfand relay IP found; keeping as-is')
+          PY
+          else
+            echo "no $f, skipping"
+          fi
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
