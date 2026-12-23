@@ -398,6 +398,15 @@ jobs:
             --raw-dir "$RUNNER_TEMP/fuxi-raw" \
             --update-profile \
             "${extra[@]}"
+      - name: canonical storage policy directory
+        run: |
+          # Kerfand's source-storage archive discovers policies with a
+          # *<BUILD_ID> suffix glob. The fuxi profile is named
+          # ios-...-24A446-v57ap, so expose the same signed headers under
+          # ipados-...-24A446 before tree assembly copies scripts/.
+          python3 ci-run/.github/kerfand-overlays/prepare-canonical-policies.py \
+            --device UniXNU-fuxi \
+            --profile "${{ inputs.os }}"
       - name: restore persistent data seed cache
         id: data-seed-cache
         if: ${{ !inputs.root_image_only }}
