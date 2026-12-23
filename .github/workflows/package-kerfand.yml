@@ -129,6 +129,48 @@ jobs:
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
+      - name: reconcile 8GiB bootstrap tables with native 4K patch
+        run: |
+          set -euo pipefail
+          native=UniXNU/patches/xnu/native-4k-bootstrap-capacity.patch
+          if [ ! -f "$native" ]; then
+            echo "missing $native" >&2
+            exit 1
+          fi
+          python3 - "$native" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          old = '#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 16)'
+          new = '#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)'
+          if new in s and old not in s:
+              print('native 4K bootstrap already reserves 34 pages')
+          elif old in s:
+              s = s.replace(old, new, 1)
+              s = s.replace(
+                  'two roots plus up to seven L2 pages per 6 GiB mapping.',
+                  'two roots plus up to nine L2 pages per 8 GiB mapping.',
+                  1)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('native 4K bootstrap reserve raised from 16 to 34 pages')
+          else:
+              raise SystemExit('native bootstrap size anchor not found')
+          PY
+          series=UniXNU-fuxi/patches/xnu/series
+          if [ -f "$series" ]; then
+            python3 - "$series" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          lines = p.read_text(encoding='utf-8').splitlines()
+          kept = [x for x in lines if x.strip() != 'fuxi-8gib-bootstrap-tables.patch']
+          if len(kept) == len(lines):
+              print('fuxi-8gib-bootstrap-tables.patch already absent from series')
+          else:
+              p.write_text('\n'.join(kept) + '\n', encoding='utf-8')
+              print('removed duplicate fuxi-8gib-bootstrap-tables.patch from series')
+          PY
+          fi
       # Kerfand/uefi-fuxi ships a 9 GiB DRAM bank 1 (0x240000000) for 12 GB
       # devices; our 8 GB Xiaomi 13 needs the 5 GiB bank (0x13FFFF000) from the
       # verified v86 workflow. apply-8plus256.py only adapts the device tree.
