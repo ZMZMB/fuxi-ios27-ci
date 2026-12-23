@@ -39,11 +39,15 @@ concurrency:
 
 jobs:
   package:
-    # macOS 26 Intel runner: 4 CPU / 14 GB. The arm64 (M1) label macos-26 is
-    # capacity-constrained — GitHub cancels queued jobs after ~15 min with
-    # "The job was not acquired by Runner of type hosted even after multiple
-    # attempts". Intel label keeps the same macOS 26 toolchain with more RAM.
-    runs-on: macos-26-intel
+    # Homebrew ships NO Intel macOS bottles (only arm64_tahoe / arm64_sequoia /
+    # x86_64_linux). On macos-26-intel every brew install builds from source;
+    # llvm 23 alone starved the 4 CPU / 14 GB runner for 2h25m until GitHub
+    # reported "The hosted runner lost communication with the server".
+    # macos-26 (arm64) has native bottles for all formulae and is required.
+    # It is capacity-constrained at times: queued jobs get cancelled after
+    # ~15 min with "The job was not acquired by Runner of type hosted" —
+    # in that case simply re-dispatch; no code change is needed.
+    runs-on: macos-26
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
@@ -127,13 +131,24 @@ jobs:
           fi
       - name: tools
         run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
             brew install blacktop/tap/ipsw
             for t in aea hdiutil ipsw; do
               command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
             done
           else
-            brew install dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup openssl@3 blacktop/tap/ipsw
+            # Install only formulae the image does not already ship. Reinstalling
+            # preloaded ones (cmake, ninja, pkgconf, rustup, openssl@3, llvm@20)
+            # costs minutes and, on Intel labels with no bottles, triggers a
+            # source build of LLVM that kills the runner.
+            missing=()
+            for f in dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup openssl@3; do
+              brew list --formula "$f" >/dev/null 2>&1 || missing+=("$f")
+            done
+            echo "brew formulae to install: ${missing[*]:-<none>}"
+            if [ ${#missing[@]} -gt 0 ]; then brew install "${missing[@]}"; fi
+            brew install blacktop/tap/ipsw
             BREW_PREFIX="$(brew --prefix)"
             echo "brew prefix: $BREW_PREFIX"
             {
