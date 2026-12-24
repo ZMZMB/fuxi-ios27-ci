@@ -1,0 +1,293 @@
+{
+  "kernelcache_sha256": "349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3",
+  "source_report_sha256": "1ffc58d2ff54569552967d69b187840bdc251d5339b19322974b308860ced508",
+  "baseline": "run-51518681424-fileset-reference-diagnostic",
+  "missing": {
+    "com.apple.driver.AppleARMPlatform": {
+      "0xfffffe0007ec7f60": 1,
+      "0xfffffe000b7b3000": 1
+    },
+    "com.apple.driver.AppleARMWatchdogTimer": {
+      "0xfffffe00070446b8": 1,
+      "0xfffffe000b7b3000": 1
+    },
+    "com.apple.driver.ApplePMGR": {
+      "0xfffffe000b7b0fc0": 1
+    },
+    "com.apple.filesystems.apfs": {
+      "0xfffffe000b718680": 2,
+      "0xfffffe000b7190b0": 1,
+      "0xfffffe000b7190f0": 1,
+      "0xfffffe000b719130": 1
+    },
+    "com.apple.iokit.IOAVFamily": {
+      "0xfffffe000b7b0fc0": 1
+    },
+    "com.apple.iokit.IOHDCPFamily": {
+      "0xfffffe000b7b0fc0": 1
+    },
+    "com.apple.iokit.IOHIDFamily": {
+      "0xfffffe0007ec7ed8": 1,
+      "0xfffffe0007ef54d8": 1,
+      "0xfffffe000b73bce8": 1
+    },
+    "com.apple.iokit.IOReportFamily": {
+      "0xfffffe0007ef54d8": 1
+    },
+    "com.apple.iokit.IOStorageFamily": {
+      "0xfffffe0007ef54d8": 1
+    },
+    "com.apple.iokit.IOSurface": {
+      "0xfffffe0007ec7ed0": 1,
+      "0xfffffe0007ec7ed8": 1,
+      "0xfffffe0007ef54d8": 1
+    },
+    "com.apple.iokit.IOUSBDeviceFamily": {
+      "0xfffffe0007ec7ed8": 1
+    }
+  },
+  "stubbed": {
+    "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000adec5a8": 1
+    },
+    "com.apple.driver.AppleARMPlatform": {
+      "0xfffffe000ab8c41c": 1,
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000ad4daf8": 1,
+      "0xfffffe000ad4edb8": 1,
+      "0xfffffe000ad57598": 1,
+      "0xfffffe000ad58d54": 1,
+      "0xfffffe000ad58db0": 1,
+      "0xfffffe000b2c66cc": 1,
+      "0xfffffe000b339b18": 1,
+      "0xfffffe000b35cba4": 1,
+      "0xfffffe000b35cc34": 1,
+      "0xfffffe000b35ccbc": 1,
+      "0xfffffe000b38b3dc": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.driver.AppleARMWatchdogTimer": {
+      "0xfffffe000ab84518": 1,
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000abe3ffc": 1,
+      "0xfffffe000ad4ed54": 1,
+      "0xfffffe000ad58d54": 1,
+      "0xfffffe000b3eeea8": 1,
+      "0xfffffe000b424b8c": 1
+    },
+    "com.apple.driver.AppleEffaceableStorage": {
+      "0xfffffe000abe1bc0": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.driver.AppleIISController": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000b339b18": 1
+    },
+    "com.apple.driver.AppleM2ScalerCSCDriver": {
+      "0xfffffe000ab84518": 1,
+      "0xfffffe000b0f44e0": 1
+    },
+    "com.apple.driver.AppleMobileFileIntegrity": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000ac944cc": 1,
+      "0xfffffe000ac9afdc": 1,
+      "0xfffffe000aca0374": 1,
+      "0xfffffe000b0b7ed0": 1,
+      "0xfffffe000b0b810c": 1,
+      "0xfffffe000b0b8118": 1,
+      "0xfffffe000b0b8144": 1,
+      "0xfffffe000b0b81bc": 1,
+      "0xfffffe000b0b8228": 1,
+      "0xfffffe000b0b82a0": 1,
+      "0xfffffe000b0b8544": 1,
+      "0xfffffe000b0b8bb4": 1,
+      "0xfffffe000b0b8fac": 1,
+      "0xfffffe000b0b9460": 1,
+      "0xfffffe000b0f44e0": 1,
+      "0xfffffe000b0f4a70": 1,
+      "0xfffffe000b0f4da0": 1,
+      "0xfffffe000b0f546c": 1,
+      "0xfffffe000b130598": 1,
+      "0xfffffe000b130ca4": 1,
+      "0xfffffe000b130e18": 1,
+      "0xfffffe000b1314cc": 1,
+      "0xfffffe000b131688": 1,
+      "0xfffffe000b1316d8": 1,
+      "0xfffffe000b131788": 1,
+      "0xfffffe000b1317cc": 1,
+      "0xfffffe000b13180c": 1,
+      "0xfffffe000b131838": 1,
+      "0xfffffe000b131880": 1,
+      "0xfffffe000b1318e4": 1,
+      "0xfffffe000b13200c": 1,
+      "0xfffffe000b13208c": 1,
+      "0xfffffe000b132098": 1,
+      "0xfffffe000b1320e4": 1,
+      "0xfffffe000b132138": 1,
+      "0xfffffe000b132220": 1,
+      "0xfffffe000b153d00": 1
+    },
+    "com.apple.driver.ApplePMGR": {
+      "0xfffffe000ab84518": 1,
+      "0xfffffe000abfe260": 1,
+      "0xfffffe000ad56f44": 1,
+      "0xfffffe000ad58e2c": 1,
+      "0xfffffe000ad58e88": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.driver.AppleUSBDeviceMux": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000b12c0bc": 1,
+      "0xfffffe000b12c15c": 1,
+      "0xfffffe000b12c18c": 1,
+      "0xfffffe000b191b6c": 1
+    },
+    "com.apple.driver.AppleUSBXDCI": {
+      "0xfffffe000b33cc64": 1
+    },
+    "com.apple.driver.FairPlayIOKit": {
+      "0xfffffe000ac90ee8": 1,
+      "0xfffffe000ac944cc": 1,
+      "0xfffffe000aca0374": 1,
+      "0xfffffe000adb5834": 1
+    },
+    "com.apple.driver.IODARTFamily": {
+      "0xfffffe000ab84518": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.filesystems.apfs": {
+      "0xfffffe000ab84518": 1,
+      "0xfffffe000abdb83c": 1,
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000abe1bc0": 1,
+      "0xfffffe000ac04b74": 1,
+      "0xfffffe000ac4d0fc": 1,
+      "0xfffffe000acceff8": 1,
+      "0xfffffe000acd6498": 1,
+      "0xfffffe000acd64c4": 1,
+      "0xfffffe000ad92878": 1,
+      "0xfffffe000ad9a8d4": 1,
+      "0xfffffe000adb5834": 1,
+      "0xfffffe000adc4e50": 1,
+      "0xfffffe000ade775c": 1,
+      "0xfffffe000adea9d0": 1,
+      "0xfffffe000adec6b0": 1,
+      "0xfffffe000adecbb0": 1,
+      "0xfffffe000b0a7794": 1,
+      "0xfffffe000b0f44e0": 1,
+      "0xfffffe000b0f4a70": 1
+    },
+    "com.apple.iokit.CoreAnalyticsFamily": {
+      "0xfffffe000ac1f668": 1,
+      "0xfffffe000b0f44e0": 1
+    },
+    "com.apple.iokit.IOAVFamily": {
+      "0xfffffe000ad577ec": 1,
+      "0xfffffe000b2721c8": 1,
+      "0xfffffe000b339b18": 1
+    },
+    "com.apple.iokit.IOCryptoAcceleratorFamily": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000ad56edc": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.iokit.IOGPUFamily": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000ac1f668": 1,
+      "0xfffffe000ac24ef4": 1,
+      "0xfffffe000ac914d8": 1,
+      "0xfffffe000aca4eb0": 1,
+      "0xfffffe000ad577ec": 1,
+      "0xfffffe000b0f44e0": 1,
+      "0xfffffe000b34e660": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.iokit.IOHDCPFamily": {
+      "0xfffffe000abe1a40": 1
+    },
+    "com.apple.iokit.IOHIDFamily": {
+      "0xfffffe000ab84518": 1,
+      "0xfffffe000ac1f668": 1,
+      "0xfffffe000ac4bd40": 1,
+      "0xfffffe000b0f44e0": 1,
+      "0xfffffe000b2721c8": 1,
+      "0xfffffe000b2a9d9c": 1,
+      "0xfffffe000b2c331c": 1,
+      "0xfffffe000b2c3438": 1,
+      "0xfffffe000b3873b4": 1,
+      "0xfffffe000b387778": 1
+    },
+    "com.apple.iokit.IOMobileGraphicsFamily": {
+      "0xfffffe000ab84518": 1
+    },
+    "com.apple.iokit.IOReportFamily": {
+      "0xfffffe000ac1f668": 1
+    },
+    "com.apple.iokit.IOSlowAdaptiveClockingFamily": {
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.iokit.IOStorageFamily": {
+      "0xfffffe000b2c331c": 1,
+      "0xfffffe000b2c3438": 1,
+      "0xfffffe000b33cc64": 1
+    },
+    "com.apple.iokit.IOSurface": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000ac1f668": 1,
+      "0xfffffe000ac914d8": 1,
+      "0xfffffe000ad577ec": 1,
+      "0xfffffe000b0f44e0": 1,
+      "0xfffffe000b2721c8": 1,
+      "0xfffffe000b3490e8": 1,
+      "0xfffffe000b34e64c": 1,
+      "0xfffffe000b34e660": 1,
+      "0xfffffe000b3eeea8": 1
+    },
+    "com.apple.iokit.IOUSBDeviceFamily": {
+      "0xfffffe000b0f44e0": 1,
+      "0xfffffe000b33cc64": 1
+    },
+    "com.apple.kec.corecrypto": {
+      "0xfffffe000ad1338c": 1,
+      "0xfffffe000b3eeea8": 1,
+      "0xfffffe000b4344e4": 1,
+      "0xfffffe000b43451c": 1
+    },
+    "com.apple.security.AppleImage4": {
+      "0xfffffe000abdceec": 1,
+      "0xfffffe000abdd020": 1,
+      "0xfffffe000b0f4a70": 1,
+      "0xfffffe000b11326c": 1,
+      "0xfffffe000b1314cc": 1,
+      "0xfffffe000b43664c": 1
+    },
+    "com.apple.security.Image4": {
+      "0xfffffe000b1314cc": 1,
+      "0xfffffe000b1329e8": 1,
+      "0xfffffe000b132a60": 1,
+      "0xfffffe000b132acc": 1,
+      "0xfffffe000b132aec": 1
+    },
+    "com.apple.security.sandbox": {
+      "0xfffffe000abe1a40": 1,
+      "0xfffffe000ac10874": 1,
+      "0xfffffe000ac9afdc": 1,
+      "0xfffffe000adb5834": 1,
+      "0xfffffe000adc4e50": 1,
+      "0xfffffe000ade6a14": 1,
+      "0xfffffe000b0b7ed0": 1,
+      "0xfffffe000b0b8544": 1,
+      "0xfffffe000b0f4370": 1,
+      "0xfffffe000b0f4a70": 1,
+      "0xfffffe000b0f558c": 1,
+      "0xfffffe000b0faeb4": 1,
+      "0xfffffe000b0fb468": 1,
+      "0xfffffe000b131744": 1,
+      "0xfffffe000b131788": 1,
+      "0xfffffe000b13180c": 1,
+      "0xfffffe000b191b6c": 1,
+      "0xfffffe000b2721c8": 1
+    }
+  }
+}

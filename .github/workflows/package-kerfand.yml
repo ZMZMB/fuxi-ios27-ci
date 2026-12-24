@@ -301,6 +301,30 @@ jobs:
           grep -q 'fuxi-fileset-release-reference-24a446' UniXNU-fuxi/board.toml
           grep -q -- '--fileset-reference' UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml
           test -f UniXNU/scripts/build-fileset-release-reference.py
+      - name: apply fuxi run36 prelink baseline
+        run: |
+          set -euo pipefail
+          profile=UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml
+          policy=UniXNU-fuxi/scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json
+          overlay=ci-run/.github/kerfand-overlays/fuxi-prelink-regression-run36.json
+          test -f "$profile"
+          test -f "$policy"
+          python3 -m json.tool "$overlay" >/dev/null
+          python3 - "$overlay" "$profile" <<'PY'
+          import json, sys, tomllib
+          overlay, profile = sys.argv[1], sys.argv[2]
+          p = json.load(open(overlay, encoding='utf-8'))
+          t = tomllib.load(open(profile, 'rb'))
+          expected = t['kernel']['prelink']['kernelcache_sha256']
+          assert p['kernelcache_sha256'] == expected, 'kernelcache SHA mismatch'
+          missing_sites = sum(sum(v.values()) for v in p['missing'].values())
+          stubbed_sites = sum(sum(v.values()) for v in p['stubbed'].values())
+          assert missing_sites >= 21, missing_sites
+          assert stubbed_sites >= 184, stubbed_sites
+          print(f'Run36 baseline verified: {missing_sites} missing, {stubbed_sites} stubbed')
+          PY
+          cp "$overlay" "$policy"
+          grep -q 'run-51518681424-fileset-reference-diagnostic' "$policy"
       # Kerfand/uefi-fuxi ships a 9 GiB DRAM bank 1 (0x240000000) for 12 GB
       # devices; our 8 GB Xiaomi 13 needs the 5 GiB bank (0x13FFFF000) from the
       # verified v86 workflow. apply-8plus256.py only adapts the device tree.
