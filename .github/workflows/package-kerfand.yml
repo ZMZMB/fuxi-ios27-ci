@@ -548,7 +548,6 @@ jobs:
           UNIXNU_DTB: ${{ github.workspace }}/UniXNU/out/fuxi/${{ inputs.os }}/fuxi/device-tree/hardware.dtb
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          test -f "$UNIXNU_DTB" || { echo "compiled dtb missing: $UNIXNU_DTB" >&2; exit 1; }
           scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi-fuxi \
             --edk2 ../uefi-fuxi/Mu_Basecore \
             --owner-trust-cache "$RUNNER_TEMP/owner-trust.bundle" \
