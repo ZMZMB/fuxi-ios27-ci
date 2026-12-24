@@ -292,6 +292,15 @@ jobs:
             echo 'stale weak link closure marker remains' >&2
             exit 1
           fi
+      - name: apply fuxi fileset release reference
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci-run/.github/kerfand-overlays/patch-fuxi-fileset-reference.py
+          python3 ci-run/.github/kerfand-overlays/patch-fuxi-fileset-reference.py \
+            UniXNU-fuxi UniXNU
+          grep -q 'fuxi-fileset-release-reference-24a446' UniXNU-fuxi/board.toml
+          grep -q -- '--fileset-reference' UniXNU-fuxi/os-profiles/ios-27.0.1-24A446-v57ap/profile.toml
+          test -f UniXNU/scripts/build-fileset-release-reference.py
       # Kerfand/uefi-fuxi ships a 9 GiB DRAM bank 1 (0x240000000) for 12 GB
       # devices; our 8 GB Xiaomi 13 needs the 5 GiB bank (0x13FFFF000) from the
       # verified v86 workflow. apply-8plus256.py only adapts the device tree.
