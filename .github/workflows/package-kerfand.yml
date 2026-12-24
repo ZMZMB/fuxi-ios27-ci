@@ -155,6 +155,13 @@ jobs:
             echo "WifiProbe still contains incompatible AWDL compatibility type" >&2
             exit 1
           fi
+      - name: sync fuxi legacy display iOS27 ABI closure
+        run: |
+          python3 -m py_compile ci-run/.github/kerfand-overlays/patch-legacy-display-abi.py
+          python3 ci-run/.github/kerfand-overlays/patch-legacy-display-abi.py \
+            --target UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
+          grep -q "fuxi-ios27-legacy-abi-stubs-24a446" UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
+
       - name: reconcile duplicate XNU patches with Kerfand native series
         run: |
           set -euo pipefail
