@@ -145,6 +145,39 @@ jobs:
       - name: apply 8+256 device adaptations
         working-directory: UniXNU-fuxi
         run: python3 ../ci/.github/scripts/apply-8plus256.py --root .
+      # QcomDwc3 is an independent upstream repository and is intentionally not
+      # tracked by ZMZMB/UniXNU-fuxi. scripts/apply-upstream-patches.sh normally
+      # checks out this exact base and applies upstream-patches/QcomDwc3.patch;
+      # package.sh invokes archive-22 and fails closed when QcomDwc3.cpp is absent.
+      - name: sync fuxi QcomDwc3 pinned source
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE"
+          qcom_rel="UniXNU-fuxi/drivers/QcomDwc3"
+          qcom="$root/$qcom_rel"
+          patch="$root/UniXNU-fuxi/upstream-patches/QcomDwc3.patch"
+          base="f5edd26d8c539a4faff2c6de151ba4a3c8796bde"
+
+          test -f "$patch"
+          if [ ! -f "$qcom/QcomDwc3.cpp" ]; then
+            rm -rf "$qcom"
+            git clone --quiet https://github.com/UniXNU/QcomDwc3.git "$qcom"
+            git -C "$qcom" checkout --quiet "$base"
+          else
+            actual="$(git -C "$qcom" rev-parse HEAD 2>/dev/null || true)"
+            test "$actual" = "$base"
+          fi
+
+          if git -C "$qcom" apply --check -R "$patch" >/dev/null 2>&1; then
+            echo "QcomDwc3 fuxi patch already applied"
+          else
+            git -C "$qcom" apply --whitespace=nowarn "$patch"
+          fi
+
+          test -f "$qcom/QcomDwc3.cpp"
+          test -f "$qcom/QcomUcsi.h"
+          grep -q "QCOM_DWC3_ENABLE_HOST" "$qcom/QcomDwc3.cpp"
+          echo "QcomDwc3 $base + fuxi archive-22 patch ready"
       - name: sync fuxi WifiProbe AWDL ABI
         run: |
           python3 -m py_compile ci-run/.github/kerfand-overlays/patch-wifi-awdl-abi.py
