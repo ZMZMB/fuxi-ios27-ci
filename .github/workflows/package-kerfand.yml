@@ -280,13 +280,18 @@ jobs:
           python3 "$overlay/enable-stall-diag.py" UniXNU-fuxi
           grep -q 'BootProcessProbe.c' UniXNU/scripts/build-sheng-source-storage.py
           grep -q 'fuxi_stall_diag_tick' UniXNU-fuxi/package/BootProcessProbe.c
-      - name: apply fuxi iOS27 weak link closure
+      - name: apply fuxi iOS27 strong link closure
         run: |
           set -euo pipefail
           python3 ci-run/.github/kerfand-overlays/patch-fuxi-link-closure.py \
             UniXNU-fuxi/package/BootProcessProbe.c
-          grep -q 'fuxi-ios27-weak-link-closure-24a446' \
+          grep -q 'fuxi-ios27-strong-link-closure-24a446' \
             UniXNU-fuxi/package/BootProcessProbe.c
+          if grep -q 'fuxi-ios27-weak-link-closure-24a446' \
+            UniXNU-fuxi/package/BootProcessProbe.c; then
+            echo 'stale weak link closure marker remains' >&2
+            exit 1
+          fi
       # Kerfand/uefi-fuxi ships a 9 GiB DRAM bank 1 (0x240000000) for 12 GB
       # devices; our 8 GB Xiaomi 13 needs the 5 GiB bank (0x13FFFF000) from the
       # verified v86 workflow. apply-8plus256.py only adapts the device tree.
