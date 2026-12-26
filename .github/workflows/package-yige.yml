@@ -172,17 +172,32 @@ jobs:
               "    return source\n"
           )
           ds = ds.replace(anchor, inject, 1)
-          # Fallback definitions for optional weak imports the kernel link refuses
-          # to leave unresolved (GpuPowerProbe / FuxiTouchProbe consumers).
-          sup_anchor = 'extern "C" bool native_adreno_ring_done_lockfree(uint32_t *,uint32_t *) {{return false;}}\n{adreno_stubs}'
-          assert sup_anchor in ds, 'support-file stub anchor missing'
-          ds = ds.replace(sup_anchor,
-              'extern "C" bool native_adreno_ring_done_lockfree(uint32_t *,uint32_t *) {{return false;}}\n'
-              'extern "C" volatile uint32_t native_legacy_frame_info[8];\n'
-              'extern "C" volatile uint32_t native_legacy_late[24];\n'
-              'extern "C" volatile uint32_t native_legacy_present_lead_us;\n'
-              '{adreno_stubs}', 1)
           disp.write_text(ds)
+          # GpuPowerProbe / FuxiTouchProbe declare native_legacy_{frame_info,late,
+          # present_lead_us} as weak/weak_import and the kernel link refuses to
+          # leave them unresolved. Convert those declarations into strong
+          # definitions (same translation units, zero-filled BSS). The support-
+          # file fallback is intentionally NOT used: a second definition there
+          # would be a duplicate-symbol error if it ever linked.
+          gp = pathlib.Path('package/GpuPowerProbe.cpp')
+          gs = gp.read_text()
+          gfixes = (
+              ('extern "C" volatile uint32_t native_legacy_frame_info[8] __attribute__((weak));',
+               'extern "C" { volatile uint32_t native_legacy_frame_info[8]; }'),
+              ('extern "C" volatile uint32_t native_legacy_present_lead_us __attribute__((weak));',
+               'extern "C" { volatile uint32_t native_legacy_present_lead_us; }'),
+          )
+          for old, new in gfixes:
+              assert old in gs, 'GpuPowerProbe anchor missing: ' + old
+              gs = gs.replace(old, new, 1)
+          gp.write_text(gs)
+          ft = pathlib.Path('package/FuxiTouchProbe.cpp')
+          fs = ft.read_text()
+          fold = 'extern "C" volatile uint32_t native_legacy_late[24] __attribute__((weak_import));   // GopFramebuffer: why frames came late'
+          fnew = 'extern "C" { volatile uint32_t native_legacy_late[24]; }   // GopFramebuffer: why frames came late'
+          assert fold in fs, 'FuxiTouchProbe anchor missing'
+          fs = fs.replace(fold, fnew, 1)
+          ft.write_text(fs)
           # PROTOTYPES must keep the three pure slots as =0 (base abstract, subclass owns).
           for name in ('setNotifyTagMaskGated', 'setFrameInfoNotificationState', 'doSwapInfoNotify'):
               needle = f"'{name}': '"
@@ -193,10 +208,11 @@ jobs:
           assert "'finfoSupportIOSharedQueue': 'bool finfoSupportIOSharedQueue()'" in ds
           assert 'c2_old' in ds and 'c2_new' in ds
           assert ds.count("source = source.replace(c2_old, c2_new, 1)") == 1
-          assert 'native_legacy_frame_info[8]' in ds
-          assert 'native_legacy_late[24]' in ds
-          assert 'native_legacy_present_lead_us;' in ds
-          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=owned-pure' % len(' '.join(args)))
+          # strong defs landed
+          assert 'native_legacy_frame_info[8];' in gs and '__attribute__((weak))' not in gs.split('native_legacy_frame_info')[1][:40]
+          assert 'native_legacy_present_lead_us;' in gs
+          assert 'native_legacy_late[24];' in fs and 'weak_import' not in fs.split('native_legacy_late')[1][:40]
+          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=owned-pure, weak-symbols=strong' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
         with:
