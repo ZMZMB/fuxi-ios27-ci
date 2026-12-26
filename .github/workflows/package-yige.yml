@@ -67,7 +67,7 @@ jobs:
             "native-ufs-root=1",
             "data-persist=2",
             "vermeer-root-partition=unixnu",
-            "data-reset=0",
+            "data-reset=1",
             "owner-staged-apps=1",
             "-apfs_shared_datavolume",
             "no-lc=1",
@@ -122,7 +122,13 @@ jobs:
           body = ''.join(f'  "{a}",\n' for a in args)
           s = s[:m.start()] + 'kernel_args = [\n' + body + ']' + s[m.end():]
           p.write_text(s)
-          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994' % len(' '.join(args)))
+          kits = pathlib.Path('scripts/build-fuxi-adreno740-kits.py')
+          ks = kits.read_text()
+          old_line = "FUXI_ZAP_SHA256 = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'"
+          new_line = "FUXI_ZAP_SHA256 = os.environ.get('FUXI_A740_ZAP_SHA256') or '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'"
+          assert old_line in ks, 'ZAP pin line not found'
+          kits.write_text(ks.replace(old_line, new_line, 1))
+          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
         with:
@@ -371,6 +377,7 @@ jobs:
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           FUXI_A740_ZAP_MBN: ${{ runner.temp }}/fuxi-gpu/a740_zap.mbn
+          FUXI_A740_ZAP_SHA256: ${{ secrets.FUXI_A740_ZAP_SHA256 }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi-fuxi \
