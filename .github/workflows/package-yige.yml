@@ -132,40 +132,48 @@ jobs:
           # under NATIVE_LEGACY_MACOS. The yige ABI names those slots and marks
           # three pure virtual, so NativeLegacyDisplay must *own* them on iOS:
           # the audit rejects any pure slot whose vtable still points at the
-          # original class. Leave PROTOTYPES (=0) untouched and inject safe
-          # overrides into the iOS #else branch of NativeLegacyDisplay.cpp.
-          nd = pathlib.Path('drivers/GopFramebuffer/NativeLegacyDisplay.cpp')
-          src = nd.read_text()
-          old = (
-              '#else\n'
-              '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\n'
-              '        // The original completion helper passes null optional outputs and\n'
-              '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\n'
-              '        if(count)*count=0;\n'
-              '        return kIOReturnUnsupported;\n'
-              '    }\n'
-              '#endif'
+          # original class. Leave PROTOTYPES (=0) untouched and teach
+          # adapt_fuxi_legacy_display (which already rewrites the source at
+          # build time) to inject safe overrides into the iOS #else branch.
+          disp = pathlib.Path('scripts/build-fuxi-legacy-display-27.py')
+          ds = disp.read_text()
+          anchor = '        source = source.replace(blit_old, blit_new, 1)\n    return source\n'
+          assert ds.count(anchor) == 1, 'adapt_fuxi_legacy_display return anchor not unique'
+          inject = (
+              "        source = source.replace(blit_old, blit_new, 1)\n"
+              "    # iOS: the C2 notify path is macOS-only. The yige ABI still names these\n"
+              "    # slots (three pure virtual). Own them so the vtable audit passes.\n"
+              "    c2_old = (\n"
+              "        '#else\\n'\n"
+              "        '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\\n'\n"
+              "        '        // The original completion helper passes null optional outputs and\\n'\n"
+              "        '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\\n'\n"
+              "        '        if(count)*count=0;\\n'\n"
+              "        '        return kIOReturnUnsupported;\\n'\n"
+              "        '    }\\n'\n"
+              "        '#endif'\n"
+              "    )\n"
+              "    c2_new = (\n"
+              "        '#else\\n'\n"
+              "        '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\\n'\n"
+              "        '        // The original completion helper passes null optional outputs and\\n'\n"
+              "        '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\\n'\n"
+              "        '        if(count)*count=0;\\n'\n"
+              "        '        return kIOReturnUnsupported;\\n'\n"
+              "        '    }\\n'\n"
+              "        '    IOReturn doSwapInfoNotify(void *,const void *) override {return kIOReturnUnsupported;}\\n'\n"
+              "        '    IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t) override {return kIOReturnUnsupported;}\\n'\n"
+              "        '    bool finfoSupportIOSharedQueue() override {return false;}\\n'\n"
+              "        '    IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnUnsupported;}\\n'\n"
+              "        '#endif'\n"
+              "    )\n"
+              "    require(source.count(c2_old) == 1, 'NativeLegacyDisplay iOS else-branch anchor not unique')\n"
+              "    source = source.replace(c2_old, c2_new, 1)\n"
+              "    return source\n"
           )
-          new = (
-              '#else\n'
-              '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\n'
-              '        // The original completion helper passes null optional outputs and\n'
-              '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\n'
-              '        if(count)*count=0;\n'
-              '        return kIOReturnUnsupported;\n'
-              '    }\n'
-              '    // iOS: the C2 notify path above is macOS-only. The yige ABI still names\n'
-              '    // these slots (three pure virtual). Own them so the vtable audit passes.\n'
-              '    IOReturn doSwapInfoNotify(void *,const void *) override {return kIOReturnUnsupported;}\n'
-              '    IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t) override {return kIOReturnUnsupported;}\n'
-              '    bool finfoSupportIOSharedQueue() override {return false;}\n'
-              '    IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnUnsupported;}\n'
-              '#endif'
-          )
-          assert src.count(old) == 1, 'NativeLegacyDisplay iOS else-branch anchor not unique'
-          nd.write_text(src.replace(old, new, 1))
+          ds = ds.replace(anchor, inject, 1)
+          disp.write_text(ds)
           # PROTOTYPES must keep the three pure slots as =0 (base abstract, subclass owns).
-          ds = pathlib.Path('scripts/build-fuxi-legacy-display-27.py').read_text()
           for name in ('setNotifyTagMaskGated', 'setFrameInfoNotificationState', 'doSwapInfoNotify'):
               needle = f"'{name}': '"
               assert needle in ds, f'PROTOTYPES entry missing: {name}'
@@ -173,16 +181,8 @@ jobs:
           assert "'setFrameInfoNotificationState': 'IOReturn setFrameInfoNotificationState(void *,bool)=0'" in ds
           assert "'doSwapInfoNotify': 'IOReturn doSwapInfoNotify(void *,const void *)=0'" in ds
           assert "'finfoSupportIOSharedQueue': 'bool finfoSupportIOSharedQueue()'" in ds
-          # NativeLegacyDisplay must override all four on iOS now.
-          nd_src = nd.read_text()
-          for sig in (
-              'IOReturn doSwapInfoNotify(void *,const void *) override',
-              'IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t) override',
-              'bool finfoSupportIOSharedQueue() override',
-              'IOReturn setFrameInfoNotificationState(void *,bool) override',
-          ):
-              assert sig in nd_src, f'iOS override missing: {sig}'
-          assert nd_src.count('doSwapInfoNotify(void *,const void *) override') == 1
+          assert 'c2_old' in ds and 'c2_new' in ds
+          assert ds.count("source = source.replace(c2_old, c2_new, 1)") == 1
           print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=owned-pure' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
