@@ -128,7 +128,17 @@ jobs:
           new_line = "FUXI_ZAP_SHA256 = os.environ.get('FUXI_A740_ZAP_SHA256') or '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'"
           assert old_line in ks, 'ZAP pin line not found'
           kits.write_text(ks.replace(old_line, new_line, 1))
-          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env' % len(' '.join(args)))
+          disp = pathlib.Path('scripts/build-fuxi-legacy-display-27.py')
+          ds = disp.read_text()
+          for drop in (
+              "    'setFrameInfoNotificationState': 'IOReturn setFrameInfoNotificationState(void *,bool)=0',\n",
+              "    'doSwapInfoNotify': 'IOReturn doSwapInfoNotify(void *,const void *)=0',\n",
+              "#define NATIVE_LEGACY_FRAME_INFO 1\n",
+          ):
+              assert drop in ds, 'display ABI line missing: ' + drop.strip()
+              ds = ds.replace(drop, '', 1)
+          disp.write_text(ds)
+          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=2bb3503' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
         with:
