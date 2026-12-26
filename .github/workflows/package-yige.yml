@@ -128,58 +128,62 @@ jobs:
           new_line = "FUXI_ZAP_SHA256 = os.environ.get('FUXI_A740_ZAP_SHA256') or '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'"
           assert old_line in ks, 'ZAP pin line not found'
           kits.write_text(ks.replace(old_line, new_line, 1))
-          # GopFramebuffer 2bb3503 implements these four ABI slots only under
-          # NATIVE_LEGACY_MACOS (the iOS path has collectCompletionReports /
-          # supportedFrameInfo only). The yige fixture still names them — three as
-          # pure virtuals — so an iOS link dies on missing overrides. Keep the
-          # named slots (by_slot still references the PROTOTYPES keys) as non-pure
-          # methods with safe defaults, matching the proven mrioosts header shape
-          # instead of deleting keys (that raised KeyError: setFrameInfo...).
-          # Drop NATIVE_LEGACY_FRAME_INFO like mrioosts: the macro is unused by
-          # GopFramebuffer, which gates frame-info on the legacy-frame-info boot-arg.
-          disp = pathlib.Path('scripts/build-fuxi-legacy-display-27.py')
-          ds = disp.read_text()
-          display_fixes = (
-              (
-                  "    'setNotifyTagMaskGated': 'IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t)=0',\n",
-                  "    'setNotifyTagMaskGated': 'IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t){return kIOReturnUnsupported;}',\n",
-              ),
-              (
-                  "    'setFrameInfoNotificationState': 'IOReturn setFrameInfoNotificationState(void *,bool)=0',\n",
-                  "    'setFrameInfoNotificationState': 'IOReturn setFrameInfoNotificationState(void *,bool){return kIOReturnUnsupported;}',\n",
-              ),
-              (
-                  "    'doSwapInfoNotify': 'IOReturn doSwapInfoNotify(void *,const void *)=0',\n",
-                  "    'doSwapInfoNotify': 'IOReturn doSwapInfoNotify(void *,const void *){return kIOReturnUnsupported;}',\n",
-              ),
-              (
-                  "    'finfoSupportIOSharedQueue': 'bool finfoSupportIOSharedQueue()',\n",
-                  "    'finfoSupportIOSharedQueue': 'bool finfoSupportIOSharedQueue(){return false;}',\n",
-              ),
-              ("#define NATIVE_LEGACY_FRAME_INFO 1\n", ""),
+          # GopFramebuffer 2bb3503/f39d82b implements the C2 notify path only
+          # under NATIVE_LEGACY_MACOS. The yige ABI names those slots and marks
+          # three pure virtual, so NativeLegacyDisplay must *own* them on iOS:
+          # the audit rejects any pure slot whose vtable still points at the
+          # original class. Leave PROTOTYPES (=0) untouched and inject safe
+          # overrides into the iOS #else branch of NativeLegacyDisplay.cpp.
+          nd = pathlib.Path('drivers/GopFramebuffer/NativeLegacyDisplay.cpp')
+          src = nd.read_text()
+          old = (
+              '#else\n'
+              '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\n'
+              '        // The original completion helper passes null optional outputs and\n'
+              '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\n'
+              '        if(count)*count=0;\n'
+              '        return kIOReturnUnsupported;\n'
+              '    }\n'
+              '#endif'
           )
-          for old, new in display_fixes:
-              assert old in ds, 'display ABI line missing: ' + old.strip()
-              ds = ds.replace(old, new, 1)
-          disp.write_text(ds)
-          # Simulate the generated class body: every by_slot name must resolve and
-          # none of the four iOS-orphaned slots may stay pure virtual. The dict
-          # body contains nested '{' '}' in default method bodies, so cut at the
-          # closing brace of PROTOTYPES itself (column 0), not the first '}'.
-          import json as _json
-          abi = _json.loads(pathlib.Path('scripts/legacy-display-24A446-v57ap.json').read_text())
-          _start = ds.index('PROTOTYPES = {')
-          proto_block = ds[_start:ds.index('\n}\n', _start)]
-          proto_names = dict(re.findall(r"'(\w+)': '([^']*)'", proto_block))
-          assert len(proto_names) == 17, f'PROTOTYPES parse got {len(proto_names)}'
-          for name, slot in abi['methods'].items():
-              assert name in proto_names, f'missing PROTOTYPES entry for {name} (slot {slot})'
-              body = proto_names[name]
-              if name in ('setNotifyTagMaskGated', 'setFrameInfoNotificationState', 'doSwapInfoNotify', 'finfoSupportIOSharedQueue'):
-                  assert '=0' not in body, f'{name} still pure virtual'
-                  assert '{' in body, f'{name} needs a default body'
-          assert 'NATIVE_LEGACY_FRAME_INFO' not in ds, 'FRAME_INFO macro should stay off (mrioosts parity)'
-          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=ios-defaults' % len(' '.join(args)))
+          new = (
+              '#else\n'
+              '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\n'
+              '        // The original completion helper passes null optional outputs and\n'
+              '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\n'
+              '        if(count)*count=0;\n'
+              '        return kIOReturnUnsupported;\n'
+              '    }\n'
+              '    // iOS: the C2 notify path above is macOS-only. The yige ABI still names\n'
+              '    // these slots (three pure virtual). Own them so the vtable audit passes.\n'
+              '    IOReturn doSwapInfoNotify(void *,const void *) override {return kIOReturnUnsupported;}\n'
+              '    IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t) override {return kIOReturnUnsupported;}\n'
+              '    bool finfoSupportIOSharedQueue() override {return false;}\n'
+              '    IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnUnsupported;}\n'
+              '#endif'
+          )
+          assert src.count(old) == 1, 'NativeLegacyDisplay iOS else-branch anchor not unique'
+          nd.write_text(src.replace(old, new, 1))
+          # PROTOTYPES must keep the three pure slots as =0 (base abstract, subclass owns).
+          ds = pathlib.Path('scripts/build-fuxi-legacy-display-27.py').read_text()
+          for name in ('setNotifyTagMaskGated', 'setFrameInfoNotificationState', 'doSwapInfoNotify'):
+              needle = f"'{name}': '"
+              assert needle in ds, f'PROTOTYPES entry missing: {name}'
+          assert "'setNotifyTagMaskGated': 'IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t)=0'" in ds
+          assert "'setFrameInfoNotificationState': 'IOReturn setFrameInfoNotificationState(void *,bool)=0'" in ds
+          assert "'doSwapInfoNotify': 'IOReturn doSwapInfoNotify(void *,const void *)=0'" in ds
+          assert "'finfoSupportIOSharedQueue': 'bool finfoSupportIOSharedQueue()'" in ds
+          # NativeLegacyDisplay must override all four on iOS now.
+          nd_src = nd.read_text()
+          for sig in (
+              'IOReturn doSwapInfoNotify(void *,const void *) override',
+              'IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t) override',
+              'bool finfoSupportIOSharedQueue() override',
+              'IOReturn setFrameInfoNotificationState(void *,bool) override',
+          ):
+              assert sig in nd_src, f'iOS override missing: {sig}'
+          assert nd_src.count('doSwapInfoNotify(void *,const void *) override') == 1
+          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=owned-pure' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
         with:
