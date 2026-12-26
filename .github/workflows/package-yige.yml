@@ -41,6 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          repository: yigezhong011-ops/unixnu-fuxi
+          ref: ios27-fi-1216
           path: UniXNU-fuxi
           submodules: recursive
       - name: adapt for fuxi 8+256 (8GB window, 80G unixnu, baseband bring-up)
