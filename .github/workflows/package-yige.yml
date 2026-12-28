@@ -118,9 +118,9 @@ jobs:
             "sheng-ipa-hw=1",
             "fuxi-ipa-data=1",
             "sheng-video=0",
-            "fuxi-canvas=1206",
           ]
-          assert len(' '.join(args)) <= 1020, len(' '.join(args))
+          # unixnu's boot cmdline hard limit is 1000 bytes (V86 verified line = 999).
+          assert len(' '.join(args)) <= 1000, len(' '.join(args))
           m = re.search(r'kernel_args = \[(.*?)\]', s, re.S)
           body = ''.join(f'  "{a}",\n' for a in args)
           s = s[:m.start()] + 'kernel_args = [\n' + body + ']' + s[m.end():]
@@ -208,6 +208,18 @@ jobs:
               "    return source\n"
           )
           ds = ds.replace(anchor, inject, 1)
+          # Align canvas + dot-pitch defaults with Mrioosts/V86 (1206 -> 462 ppi)
+          # so fuxi-canvas=1206 need not consume 17 bytes of the 1000-byte cmdline.
+          probe = pathlib.Path('package/LegacyDisplayProbe.cpp')
+          ps = probe.read_text()
+          assert ps.count('                        unsigned canvasW = 1125;\n') == 1
+          assert ps.count('if (canvasW != 1080 && canvasW != 1125 && canvasW != 1170 && canvasW != 1206) canvasW = 1125;\n') == 1
+          ps = ps.replace('                        unsigned canvasW = 1125;\n', '                        unsigned canvasW = 1206;\n', 1)
+          ps = ps.replace('if (canvasW != 1080 && canvasW != 1125 && canvasW != 1170 && canvasW != 1206) canvasW = 1125;\n',
+                          'if (canvasW != 1080 && canvasW != 1125 && canvasW != 1170 && canvasW != 1206) canvasW = 1206;\n', 1)
+          probe.write_text(ps)
+          assert ds.count('unsigned canvasArg=1125u;') == 1
+          ds = ds.replace('unsigned canvasArg=1125u;', 'unsigned canvasArg=1206u;', 1)
           disp.write_text(ds)
           # PROTOTYPES must keep the three pure slots as =0 (base abstract, subclass owns).
           for name in ('setNotifyTagMaskGated', 'setFrameInfoNotificationState', 'doSwapInfoNotify'):
@@ -220,7 +232,7 @@ jobs:
           assert 'c2_old' in ds and 'c2_new' in ds
           assert ds.count("source = source.replace(c2_old, c2_new, 1)") == 1
           assert 'weak_defs' in ds and 'native_legacy_frame_info[8]' in ds
-          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/1020, zap-pin=env, display-abi=owned-pure, weak-defs=gop' % len(' '.join(args)))
+          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/1000, zap-pin=env, display-abi=owned-pure, weak-defs=gop, canvas=1206-default' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
         with:
