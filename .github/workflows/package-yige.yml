@@ -201,9 +201,7 @@ jobs:
               "    source = source.replace(c2_old, c2_new, 1)\n"
               "    weak_defs = ('extern \"C\" { volatile unsigned int native_legacy_frame_info[8];'\n"
               "                 ' volatile unsigned int native_legacy_late[24];'\n"
-              "                 ' volatile unsigned int native_legacy_present_lead_us; }\\n'\n"
-              "                 'IOReturn nativeSendAsyncResult(io_user_reference_t *,IOReturn,io_user_reference_t *,UInt32,IOOptionBits) '\n"
-              "                 '__asm(\"__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj\");\\n')\n"
+              "                 ' volatile unsigned int native_legacy_present_lead_us; }\\n')\n"
               "    source = weak_defs + source\n"
               "    return source\n"
           )
