@@ -163,6 +163,7 @@ jobs:
               "        '        return kIOReturnUnsupported;\\n'\n"
               "        '    }\\n'\n"
               "        '    static constexpr unsigned kNotifyAsyncReference=0x18,kNotifyMask=0x78,kNotifyLastTime=0x80;\\n'\n"
+              "        '    IOReturn nativeSendAsyncResult(io_user_reference_t *reference,IOReturn result,io_user_reference_t *args,UInt32 count,IOOptionBits options) __asm(\"__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj\");\\n'\n"
               "        '    struct SwapInfo {uint32_t swapID,pad;uint64_t words[5];};\\n'\n"
               "        '    IOReturn doSwapInfoNotify(void *request,const void *blob) override {\\n'\n"
               "        '        auto r=static_cast<unsigned char *>(request);\\n'\n"
