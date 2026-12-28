@@ -57,11 +57,11 @@ jobs:
           args = [
             "debug=0x14e",
             "use_contiguous_hint=0",
-            "-no_slto_panic",
             "smp=1",
             "armcpu-spi-ipi=1",
             "armcpu-self-ipi=1",
             "armcpu-edge=1",
+            "edge-prime-cpu=7",
             "jetsam-min-mb=128",
             "native-source-storage=1",
             "native-ufs-root=1",
@@ -83,9 +83,10 @@ jobs:
             "offline-legacy-transfer=1",
             "offline-legacy-cpu-present=1",
             "offline-legacy-phase=4",
-            "vsync=120",
+            "vsync=60",
             "offline-key-events=1",
             "aks=1",
+            "aks-sls=3",
             "gpu-power=9",
             "gpu-owned-coherent=1",
             "gpu-metal=1",
@@ -108,6 +109,7 @@ jobs:
             "cpufreq=4",
             "cpufreq-boost=1",
             "bluetooth=1",
+            "appsync=1",
             "fuxi-modem=15",
             "fuxi-cc=1",
             "sheng-ipa-fw=1",
@@ -115,9 +117,10 @@ jobs:
             "fuxi-ipa-smp2p=1",
             "sheng-ipa-hw=1",
             "fuxi-ipa-data=1",
-            "fuxi-ipa-txstatus=0",
+            "sheng-video=0",
+            "fuxi-canvas=1206",
           ]
-          assert len(' '.join(args)) <= 994, len(' '.join(args))
+          assert len(' '.join(args)) <= 1020, len(' '.join(args))
           m = re.search(r'kernel_args = \[(.*?)\]', s, re.S)
           body = ''.join(f'  "{a}",\n' for a in args)
           s = s[:m.start()] + 'kernel_args = [\n' + body + ']' + s[m.end():]
@@ -156,22 +159,51 @@ jobs:
               "    c2_new = (\n"
               "        '#else\\n'\n"
               "        '    IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {\\n'\n"
-              "        '        // The original completion helper passes null optional outputs and\\n'\n"
-              "        '        // ignores this IOReturn. GOP exposes no hardware completion telemetry.\\n'\n"
               "        '        if(count)*count=0;\\n'\n"
               "        '        return kIOReturnUnsupported;\\n'\n"
               "        '    }\\n'\n"
-              "        '    IOReturn doSwapInfoNotify(void *,const void *) override {return kIOReturnUnsupported;}\\n'\n"
-              "        '    IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t) override {return kIOReturnUnsupported;}\\n'\n"
+              "        '    struct SwapInfo {uint32_t swapID,pad;uint64_t words[5];};\\n'\n"
+              "        '    IOReturn doSwapInfoNotify(void *request,const void *blob) override {\\n'\n"
+              "        '        auto r=static_cast<unsigned char *>(request);\\n'\n"
+              "        '        auto info=static_cast<const SwapInfo *>(blob);\\n'\n"
+              "        '        uint32_t mask=0;memcpy(&mask,r+kNotifyMask,4);\\n'\n"
+              "        '        uint64_t last=0;memcpy(&last,r+kNotifyLastTime,8);\\n'\n"
+              "        '        io_user_reference_t args[12]={mask,info->swapID};\\n'\n"
+              "        '        unsigned count=2;\\n'\n"
+              "        '        for(unsigned word=0;word<5;++word) {\\n'\n"
+              "        '            if(!(mask>>word&1))continue;\\n'\n"
+              "        '            const uint64_t value=word==1?((last && info->words[0]>=last)?(info->words[0]-last):0):info->words[word];\\n'\n"
+              "        '            const unsigned need=mask>>31?2:1;\\n'\n"
+              "        '            if(count+need>12)continue;\\n'\n"
+              "        '            if(need==2){args[count++]=uint32_t(value);args[count++]=value>>32;}\\n'\n"
+              "        '            else args[count++]=value;\\n'\n"
+              "        '        }\\n'\n"
+              "        '        if(info->words[0])memcpy(r+kNotifyLastTime,&info->words[0],8);\\n'\n"
+              "        '        return nativeSendAsyncResult(reinterpret_cast<io_user_reference_t *>(r+kNotifyAsyncReference),kIOReturnSuccess,args,count,kIOUserNotifyOptionCanDrop);\\n'\n"
+              "        '    }\\n'\n"
+              "        '    IOReturn setNotifyTagMaskGated(uint32_t type,void *request,uint32_t mask) override {\\n'\n"
+              "        '        if(type!=3)return kIOReturnBadArgument;\\n'\n"
+              "        '        memcpy(static_cast<unsigned char *>(request)+kNotifyMask,&mask,4);return kIOReturnSuccess;\\n'\n"
+              "        '    }\\n'\n"
               "        '    bool finfoSupportIOSharedQueue() override {return false;}\\n'\n"
-              "        '    IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnUnsupported;}\\n'\n"
+              "        '    IOReturn setFrameInfoNotificationState(void *request,bool enable) override {\\n'\n"
+              "        '        if(!enable && request) {\\n'\n"
+              "        '            auto r=static_cast<unsigned char *>(request);\\n'\n"
+              "        '            uint32_t zeroMask=0;uint64_t zeroTime=0;\\n'\n"
+              "        '            memcpy(r+kNotifyMask,&zeroMask,4);\\n'\n"
+              "        '            memcpy(r+kNotifyLastTime,&zeroTime,8);\\n'\n"
+              "        '        }\\n'\n"
+              "        '        return kIOReturnSuccess;\\n'\n"
+              "        '    }\\n'\n"
               "        '#endif'\n"
               "    )\n"
               "    require(source.count(c2_old) == 1, 'NativeLegacyDisplay iOS else-branch anchor not unique')\n"
               "    source = source.replace(c2_old, c2_new, 1)\n"
               "    weak_defs = ('extern \"C\" { volatile unsigned int native_legacy_frame_info[8];'\n"
               "                 ' volatile unsigned int native_legacy_late[24];'\n"
-              "                 ' volatile unsigned int native_legacy_present_lead_us; }\\n')\n"
+              "                 ' volatile unsigned int native_legacy_present_lead_us; }\\n'\n"
+              "                 'IOReturn nativeSendAsyncResult(io_user_reference_t *,IOReturn,io_user_reference_t *,UInt32,IOOptionBits) '\n"
+              "                 '__asm(\"__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj\");\\n')\n"
               "    source = weak_defs + source\n"
               "    return source\n"
           )
@@ -188,7 +220,7 @@ jobs:
           assert 'c2_old' in ds and 'c2_new' in ds
           assert ds.count("source = source.replace(c2_old, c2_new, 1)") == 1
           assert 'weak_defs' in ds and 'native_legacy_frame_info[8]' in ds
-          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/994, zap-pin=env, display-abi=owned-pure, weak-defs=gop' % len(' '.join(args)))
+          print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/1020, zap-pin=env, display-abi=owned-pure, weak-defs=gop' % len(' '.join(args)))
           PY
       - uses: actions/checkout@v4
         with:
