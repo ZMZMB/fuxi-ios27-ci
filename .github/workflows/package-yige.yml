@@ -162,6 +162,7 @@ jobs:
               "        '        if(count)*count=0;\\n'\n"
               "        '        return kIOReturnUnsupported;\\n'\n"
               "        '    }\\n'\n"
+              "        '    static constexpr unsigned kNotifyAsyncReference=0x18,kNotifyMask=0x78,kNotifyLastTime=0x80;\\n'\n"
               "        '    struct SwapInfo {uint32_t swapID,pad;uint64_t words[5];};\\n'\n"
               "        '    IOReturn doSwapInfoNotify(void *request,const void *blob) override {\\n'\n"
               "        '        auto r=static_cast<unsigned char *>(request);\\n'\n"
