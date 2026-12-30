@@ -67,7 +67,7 @@ jobs:
             "native-ufs-root=1",
             "data-persist=2",
             "vermeer-root-partition=unixnu",
-            "data-reset=1",
+            "data-reset=0",
             "owner-staged-apps=1",
             "-apfs_shared_datavolume",
             "no-lc=1",
@@ -300,6 +300,25 @@ jobs:
           assert ds.count("source = source.replace(c2_old, c2_new, 1)") == 1
           assert 'weak_defs' in ds and 'native_legacy_frame_info[8]' in ds and 'native_legacy_late[24]' in ds
           print('adapted: memory=0x13fe00000, unixnu=40879099..61850618, args=%d/1000, zap-pin=env, display-abi=c2-kerfand, weak-defs=gop, canvas=1206-default' % len(' '.join(args)))
+          # v93: restore the fuxi AppSync runtime kernel patch that V86 had and the CI kernel lost.
+          # With appsync=1 it mounts owner-signed /private/var/ngpu/appsync/* over
+          # /usr/lib, /usr/libexec, MobileInstallationHelperService and CoreServices;
+          # without it SpringBoard/installd stall at the Apple logo.
+          import base64 as _b64
+          _appsync_raw = _b64.b64decode('LS0tIGEvYnNkL2tlcm4va2Vybl9leGVjLmMNCisrKyBiL2JzZC9rZXJuL2tlcm5fZXhlYy5jDQpAQCAtODYwMiw1ICs4NjAyLDkgQEANCiB9DQogdm9sYXRpbGUgaW50IG5hdGl2ZV9hdWRpb19oYWxfc3RhZ2UgPSAtMTsNCiB2b2xhdGlsZSBpbnQgbmF0aXZlX2F1ZGlvX2hhbF9zdGF0dXMgPSAtMTsNCit2b2xhdGlsZSBpbnQgbmF0aXZlX2FwcHN5bmNfbGliX3N0YWdlID0gLTE7DQordm9sYXRpbGUgaW50IG5hdGl2ZV9hcHBzeW5jX2xpYl9zdGF0dXMgPSAtMTsNCit2b2xhdGlsZSBpbnQgbmF0aXZlX2FwcHN5bmNfc2Jfc3RhZ2UgPSAtMTsNCit2b2xhdGlsZSBpbnQgbmF0aXZlX2FwcHN5bmNfc2Jfc3RhdHVzID0gLTE7DQogc3RhdGljIHZvaWQNCiBuYXRpdmVfZ3B1X2FkZG9uX3ByZXBhcmUocHJvY190IHAsIHVzZXJfYWRkcl90IHNjcmF0Y2gpDQpAQCAtODc0Miw2ICs4NzQ2LDQ2IEBADQogCQl9DQogCQlwcmludGYoIltibHVldG9vdGgtcnVudGltZV0gbGlicmFyeT0lZC8lZCBleGVjdXRhYmxlcz0lZC8lZFxuIiwgYnRfbGliX3N0YWdlLCBidF9saWJfc3RhdHVzLCBidF9iaW5fc3RhZ2UsIGJ0X2Jpbl9zdGF0dXMpOw0KIAl9DQorCS8qIGZ1eGkgQXBwU3luYyAobWF0Y2hpbmcgVW5pWE5VLXNoZW5nKTogb3duZXItc2lnbmVkIGNvcGllcyBhdCBvcmlnaW5hbCBzZXJ2aWNlIHBhdGhzLg0KKwkgKiBNb3VudCAvdXNyL2xpYiBhZGFwdGVyIGZpcnN0IHNvIGEgbWlzc2luZyBsaWJyYXJ5IGNhbm5vdCBoaWRlIGEgc3lzdGVtIGV4ZWN1dGFibGUuICovDQorCXVpbnQzMl90IGFwcHN5bmNfZW5hYmxlZCA9IDA7DQorCVBFX3BhcnNlX2Jvb3RfYXJnbigiYXBwc3luYyIsICZhcHBzeW5jX2VuYWJsZWQsIHNpemVvZihhcHBzeW5jX2VuYWJsZWQpKTsNCisJaWYgKGFwcHN5bmNfZW5hYmxlZCA9PSAxKSB7DQorCQlzdGF0aWMgY29uc3QgY2hhciBhc19saWJfc291cmNlW10gPSAiL3ByaXZhdGUvdmFyL25ncHUvYXBwc3luYy9saWIiLCBhc19saWJfcG9pbnRbXSA9ICIvdXNyL2xpYiI7DQorCQlzdGF0aWMgdm9sYXRpbGUgaW50IGFzX2xpYl9zdGFnZSwgYXNfbGliX3N0YXR1czsNCisJCW5hdGl2ZV9ncHVfYWRkb25fbW91bnQocCwgc2NyYXRjaCwgMHg2MDAsIGFzX2xpYl9zb3VyY2UsIHNpemVvZihhc19saWJfc291cmNlKSwNCisJCSAgICBhc19saWJfcG9pbnQsIHNpemVvZihhc19saWJfcG9pbnQpLCAiL3Vzci9saWIvZHlsZCIsICIvdXNyL2xpYi9VbmlYTlVBcHBTeW5jLmR5bGliIiwNCisJCSAgICAmYXNfbGliX3N0YWdlLCAmYXNfbGliX3N0YXR1cyk7DQorCQluYXRpdmVfYXBwc3luY19saWJfc3RhZ2UgPSBhc19saWJfc3RhZ2U7DQorCQluYXRpdmVfYXBwc3luY19saWJfc3RhdHVzID0gYXNfbGliX3N0YXR1czsNCisJCWlmIChhc19saWJfc3RhZ2UgPT0gNSAmJiAhYXNfbGliX3N0YXR1cykgew0KKwkJCXN0YXRpYyBjb25zdCBjaGFyIGFzX2V4ZWNfc291cmNlW10gPSAiL3ByaXZhdGUvdmFyL25ncHUvYXBwc3luYy9saWJleGVjIiwgYXNfZXhlY19wb2ludFtdID0gIi91c3IvbGliZXhlYyI7DQorCQkJc3RhdGljIGNvbnN0IGNoYXIgYXNfaGVscGVyX3NvdXJjZVtdID0gIi9wcml2YXRlL3Zhci9uZ3B1L2FwcHN5bmMvaGVscGVyIjsNCisJCQlzdGF0aWMgY29uc3QgY2hhciBhc19oZWxwZXJfcG9pbnRbXSA9ICIvU3lzdGVtL0xpYnJhcnkvUHJpdmF0ZUZyYW1ld29ya3MvTW9iaWxlSW5zdGFsbGF0aW9uLmZyYW1ld29yay9YUENTZXJ2aWNlcy8iDQorCQkJICAgICJjb20uYXBwbGUuTW9iaWxlSW5zdGFsbGF0aW9uSGVscGVyU2VydmljZS54cGMiOw0KKwkJCS8qIEFib3ZlIFNwcmluZ0JvYXJkLmFwcCwgbm90IG9uIGl0OiBMYXVuY2hTZXJ2aWNlcyByZWZ1c2VzIGEgbW91bnQgcm9vdCBhcyBhIGJ1bmRsZS4gKi8NCisJCQlzdGF0aWMgY29uc3QgY2hhciBhc19zYl9zb3VyY2VbXSA9ICIvcHJpdmF0ZS92YXIvbmdwdS9hcHBzeW5jL2NvcmVzZXJ2aWNlcyI7DQorCQkJc3RhdGljIGNvbnN0IGNoYXIgYXNfc2JfcG9pbnRbXSA9ICIvU3lzdGVtL0xpYnJhcnkvQ29yZVNlcnZpY2VzIjsNCisJCQlzdGF0aWMgdm9sYXRpbGUgaW50IGFzX2V4ZWNfc3RhZ2UsIGFzX2V4ZWNfc3RhdHVzLCBhc19oZWxwZXJfc3RhZ2UsIGFzX2hlbHBlcl9zdGF0dXMsIGFzX3NiX3N0YWdlLCBhc19zYl9zdGF0dXM7DQorCQkJbmF0aXZlX2dwdV9hZGRvbl9tb3VudChwLCBzY3JhdGNoLCAweDYwMCwgYXNfZXhlY19zb3VyY2UsIHNpemVvZihhc19leGVjX3NvdXJjZSksDQorCQkJICAgIGFzX2V4ZWNfcG9pbnQsIHNpemVvZihhc19leGVjX3BvaW50KSwgIi91c3IvbGliZXhlYy9sYXVuY2hkX2NhY2hlX2xvYWRlciIsICIvdXNyL2xpYmV4ZWMvdW5peG51LWFwcGluc3QiLA0KKwkJCSAgICAmYXNfZXhlY19zdGFnZSwgJmFzX2V4ZWNfc3RhdHVzKTsNCisJCQluYXRpdmVfZ3B1X2FkZG9uX21vdW50KHAsIHNjcmF0Y2gsIDB4NjAwLCBhc19oZWxwZXJfc291cmNlLCBzaXplb2YoYXNfaGVscGVyX3NvdXJjZSksDQorCQkJICAgIGFzX2hlbHBlcl9wb2ludCwgc2l6ZW9mKGFzX2hlbHBlcl9wb2ludCksDQorCQkJICAgICIvU3lzdGVtL0xpYnJhcnkvUHJpdmF0ZUZyYW1ld29ya3MvTW9iaWxlSW5zdGFsbGF0aW9uLmZyYW1ld29yay9YUENTZXJ2aWNlcy8iDQorCQkJICAgICJjb20uYXBwbGUuTW9iaWxlSW5zdGFsbGF0aW9uSGVscGVyU2VydmljZS54cGMvSW5mby5wbGlzdCIsDQorCQkJICAgICIvU3lzdGVtL0xpYnJhcnkvUHJpdmF0ZUZyYW1ld29ya3MvTW9iaWxlSW5zdGFsbGF0aW9uLmZyYW1ld29yay9YUENTZXJ2aWNlcy8iDQorCQkJICAgICJjb20uYXBwbGUuTW9iaWxlSW5zdGFsbGF0aW9uSGVscGVyU2VydmljZS54cGMvVW5pWE5VQXBwU3luYy5ydW50aW1lIiwgJmFzX2hlbHBlcl9zdGFnZSwgJmFzX2hlbHBlcl9zdGF0dXMpOw0KKwkJCW5hdGl2ZV9ncHVfYWRkb25fbW91bnQocCwgc2NyYXRjaCwgMHg2MDAsIGFzX3NiX3NvdXJjZSwgc2l6ZW9mKGFzX3NiX3NvdXJjZSksDQorCQkJICAgIGFzX3NiX3BvaW50LCBzaXplb2YoYXNfc2JfcG9pbnQpLCAiL1N5c3RlbS9MaWJyYXJ5L0NvcmVTZXJ2aWNlcy9TeXN0ZW1WZXJzaW9uLnBsaXN0IiwNCisJCQkgICAgIi9TeXN0ZW0vTGlicmFyeS9Db3JlU2VydmljZXMvU3ByaW5nQm9hcmQuYXBwL1VuaVhOVUFwcFN5bmMucnVudGltZSIsICZhc19zYl9zdGFnZSwgJmFzX3NiX3N0YXR1cyk7DQorCQkJbmF0aXZlX2FwcHN5bmNfc2Jfc3RhZ2UgPSBhc19zYl9zdGFnZTsNCisJCQluYXRpdmVfYXBwc3luY19zYl9zdGF0dXMgPSBhc19zYl9zdGF0dXM7DQorCQkJcHJpbnRmKCJbYXBwc3luYy1ydW50aW1lXSBpbnN0YWxsZD0lZC8lZCBoZWxwZXI9JWQvJWQgU3ByaW5nQm9hcmQ9JWQvJWRcbiIsDQorCQkJICAgIGFzX2V4ZWNfc3RhZ2UsIGFzX2V4ZWNfc3RhdHVzLCBhc19oZWxwZXJfc3RhZ2UsIGFzX2hlbHBlcl9zdGF0dXMsIGFzX3NiX3N0YWdlLCBhc19zYl9zdGF0dXMpOw0KKwkJfQ0KKwkJcHJpbnRmKCJbYXBwc3luYy1ydW50aW1lXSBsaWJyYXJ5PSVkLyVkXG4iLCBhc19saWJfc3RhZ2UsIGFzX2xpYl9zdGF0dXMpOw0KKwl9DQogCW5hdGl2ZV9jcnlwdGV4X29zX3ZpZXcocCwgc2NyYXRjaCk7DQogCW5hdGl2ZV9nZXN0YWx0X2NhY2hlX2Ryb3AocCwgc2NyYXRjaCk7DQogCW5hdGl2ZV9sc19zdG9yZV9kcm9wKHAsIHNjcmF0Y2gpOw0K')
+          assert b'[appsync-runtime]' in _appsync_raw and b'/private/var/ngpu/appsync/lib' in _appsync_raw
+          _patches = pathlib.Path('patches/xnu')
+          _patch = _patches / 'fuxi-appsync-runtime.patch'
+          if not _patch.exists():
+              _patch.write_bytes(_appsync_raw)
+          elif _patch.read_bytes() != _appsync_raw:
+              raise SystemExit('fuxi-appsync-runtime.patch content mismatch')
+          _series = _patches / 'series'
+          _s = _series.read_text()
+          assert 'fuxi-bluetooth-runtime.patch' in _s
+          if 'fuxi-appsync-runtime.patch' not in _s:
+              _series.write_text(_s.rstrip('\n') + '\nfuxi-appsync-runtime.patch\n')
+          print('added fuxi-appsync-runtime.patch to device XNU series')
           PY
       - uses: actions/checkout@v4
         with:
