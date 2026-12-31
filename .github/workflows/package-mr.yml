@@ -73,6 +73,8 @@ jobs:
           path: uefi-fuxi
           submodules: recursive
       - name: adapt board for 8+256 fuxi (full apply-8plus256)
+        env:
+          FUXI_USB_DEBUG: ${{ inputs.usb_debug && '1' || '0' }}
         run: |
           python3 .github/scripts/apply-8plus256.py --root UniXNU-fuxi
       - name: adapt uefi-fuxi memory map for 8GB fuxi (cap DRAM bank 1 at 5 GiB)
@@ -396,9 +398,22 @@ jobs:
           if old not in text:
               raise SystemExit('Expected "usb=1" in board.toml kernel_args')
           updated = text.replace(old, new, 1)
+          # The 1000 B hard limit (payload.py, DarwinBoot 1024 B buffer) is real.
+          # usb debug costs +26 B over "usb=1"; when fuxi-modem=1 pushed the base
+          # past the budget, drop the 30 B interrupt-masked-debug-mode=0 knob —
+          # the V60 recipe ran on real hardware without it.
+          def cmdline_of(t):
+              b = tomllib.loads(t)
+              return ' '.join(b['payload']['kernel_args'])
+          cmdline = cmdline_of(updated)
+          if len(cmdline) >= 1000:
+              drop = '  "interrupt-masked-debug-mode=0",\n'
+              if drop not in updated:
+                  raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000 and no trim knob left')
+              updated = updated.replace(drop, '', 1)
+              cmdline = cmdline_of(updated)
+              print(f'trimmed interrupt-masked-debug-mode=0 for usb_debug budget')
           p.write_text(updated)
-          board = tomllib.loads(updated)
-          cmdline = ' '.join(board['payload']['kernel_args'])
           print(f'usb_debug enabled: kernel_args={len(cmdline)}/1000 B')
           if len(cmdline) >= 1000:
               raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
