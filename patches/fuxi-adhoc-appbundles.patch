@@ -1,4 +1,4 @@
-﻿diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
 --- a/security/mac_vfs.c
 +++ b/security/mac_vfs.c
 @@ -1339,6 +1339,25 @@ mac_vnode_check_signature(struct vnode *vp, struct cs_blob *cs_blob,
