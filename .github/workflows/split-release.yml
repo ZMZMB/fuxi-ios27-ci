@@ -1,0 +1,47 @@
+name: split-release
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: "Artifact id to download and split"
+        required: true
+      release_tag:
+        description: "Release tag to create"
+        required: true
+      chunk_mb:
+        description: "Chunk size in MB"
+        required: false
+        default: "1400"
+
+permissions:
+  contents: write
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    steps:
+      - name: download artifact and split to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          ID="${{ inputs.artifact_id }}"
+          TAG="${{ inputs.release_tag }}"
+          CHUNK="${{ inputs.chunk_mb }}"
+          echo "downloading artifact $ID"
+          curl -sL --retry 5 -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -o "$RUNNER_TEMP/art.zip" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$ID/zip"
+          ls -la "$RUNNER_TEMP/art.zip"
+          cd "$RUNNER_TEMP"
+          echo "splitting into ${CHUNK}MB chunks"
+          split -b "${CHUNK}m" -d -a 2 art.zip "rootfs.zip."
+          ls -la rootfs.zip.*
+          echo "creating release $TAG"
+          gh release create "$TAG" \
+            --repo "${{ github.repository }}" \
+            --title "userdata-root-sparse split parts" \
+            --notes "iOS 27.0.1 rootfs sparse image split. Merge on Windows: copy /b rootfs.zip.00+rootfs.zip.01+... rootfs.zip then unzip." \
+            rootfs.zip.*
+          echo "uploaded"
