@@ -24,9 +24,16 @@ Usage:
 """
 
 import argparse
+import os
 import pathlib
 import re
 import sys
+
+# Net cost of the workflow's "enable usb debug serial mode" step: "usb=1" (5 B)
+# becomes "qcom-usb-debug=1" + "qcom-usb-ctl=1" (31 B). The step runs AFTER this
+# script, so the budget below must already account for it when the workflow sets
+# FUXI_USB_DEBUG=1.
+USB_DEBUG_DELTA = 26
 
 SIZE_MIB = "185"
 OWNED_MEMORY_SIZE = "0x13FE00000"
@@ -268,23 +275,45 @@ def main():
                     problems.append('board.toml: kernel_args anchor "interrupt-masked-debug-mode=0" not found')
                 write(board_path, board2, args.check)
 
-            # If the cmdline budget is over after adding fuxi-modem=1, drop the
-            # 29 B "interrupt-masked-debug-mode=0" knob (V60 recipe) and recheck.
+            # The 1000 B kernel command line limit is enforced by
+            # scripts/unixnu/payload.py (the DarwinBoot UEFI loader copies the
+            # command line into a 1024 B buffer and refuses a longer one). It is
+            # authoritative and cannot be relaxed. When the workflow will also
+            # enable usb debug serial mode (FUXI_USB_DEBUG=1), reserve the +26 B
+            # delta here. Trim order, cheapest semantics first:
+            #   1) cpufreq-boost-max-c=65 (-23 B): purely a thermal comfort knob,
+            #      the driver default is 75 and runs fine on hardware.
+            #   2) interrupt-masked-debug-mode=0 (-30 B): the V60 recipe ran on
+            #      real hardware without it.
             final_cmdline = kernel_cmdline(board2)
-            if final_cmdline is not None and len(final_cmdline.encode()) > 1000:
-                drop = '  "interrupt-masked-debug-mode=0",\n'
-                if drop in board2:
-                    board2 = board2.replace(drop, "", 1)
-                    new_cmdline = kernel_cmdline(board2)
-                    changes.append("kernel_args: dropped interrupt-masked-debug-mode=0 (-29 B) to fit fuxi-modem=1")
+            extra = USB_DEBUG_DELTA if os.environ.get("FUXI_USB_DEBUG") == "1" else 0
+            trims = [
+                ("cpufreq-boost-max-c=65", '  "cpufreq-boost-max-c=65",\n',
+                 "kernel_args: dropped cpufreq-boost-max-c=65 (-23 B, driver default 75)"),
+                ("interrupt-masked-debug-mode=0", '  "interrupt-masked-debug-mode=0",\n',
+                 "kernel_args: dropped interrupt-masked-debug-mode=0 (-30 B, V60 recipe)"),
+            ]
+            over = final_cmdline is not None and len(final_cmdline.encode()) + extra > 1000
+            for label, needle, msg in trims:
+                if not over:
+                    break
+                if needle in board2:
+                    board2 = board2.replace(needle, "", 1)
                     write(board_path, board2, args.check)
-                    final_cmdline = new_cmdline
-                if final_cmdline is not None:
-                    if len(final_cmdline.encode()) > 1000:
-                        problems.append("kernel cmdline still %d B after dropping "
-                                        "interrupt-masked-debug-mode=0" % len(final_cmdline.encode()))
-                    else:
-                        changes.append("kernel cmdline now %d B (<= 1000 B)" % len(final_cmdline.encode()))
+                    final_cmdline = kernel_cmdline(board2)
+                    over = final_cmdline is not None and len(final_cmdline.encode()) + extra > 1000
+                    changes.append("kernel_args: %s" % msg)
+                else:
+                    problems.append("kernel cmdline over budget (%d B + %d usb_debug) and %s "
+                                    "not present to trim" % (len(final_cmdline.encode()), extra, label))
+                    break
+            if final_cmdline is not None:
+                if over:
+                    problems.append("kernel cmdline still %d B (+%d usb_debug) after all trims "
+                                    "(limit 1000 B)" % (len(final_cmdline.encode()), extra))
+                else:
+                    changes.append("kernel cmdline %d B (+%d usb_debug) (<= 1000 B)"
+                                   % (len(final_cmdline.encode()), extra))
 
     # ---- adhoc appbundles: AMFI CS_SIGNED fallback for third-party apps ----
     # Kerfand/UniXNU-fuxi commit 1bc98e6e (2026-12-11): when mac_vnode_check_
