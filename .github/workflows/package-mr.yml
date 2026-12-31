@@ -65,29 +65,24 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
-      - name: adapt board for 8+256 fuxi (80 GiB userdata window)
+      - name: adapt board for 8+256 fuxi (full apply-8plus256)
+        run: |
+          python3 .github/scripts/apply-8plus256.py --root UniXNU-fuxi
+      - name: adapt uefi-fuxi memory map for 8GB fuxi (cap DRAM bank 1 at 5 GiB)
         run: |
           python3 - <<'PY'
           import pathlib
-          p = pathlib.Path('UniXNU-fuxi/board.toml')
+          p = pathlib.Path('uefi-fuxi/Platforms/Xiaomi/fuxiPkg/Library/MemoryMapLib/MemoryMapLib.c')
           s = p.read_text()
-          reps = [
-              ('owned_memory_size = 0x200000000', 'owned_memory_size = 0x13fe00000'),
-              ('first_lba = 87630592', 'first_lba = 40879099'),
-              ('last_lba = 124331002', 'last_lba = 61850618'),
-          ]
-          for a, b in reps:
-              assert s.count(a) == 1, a
-              s = s.replace(a, b, 1)
-          p.write_text(s)
-          k = pathlib.Path('UniXNU-fuxi/scripts/build-fuxi-adreno740-kits.py')
-          ks = k.read_text()
-          old = "FUXI_ZAP_SHA256 = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'"
-          assert ks.count(old) == 1, 'zap pin anchor not found'
-          new = "FUXI_ZAP_SHA256 = 'e940d474f755db3da655fcdd69a24c35d306e588b22121eb1505d7a5c132fe61'"
-          k.write_text(ks.replace(old, new, 1))
-          print('zap pin overridden to this device sha (e940d474, 12088B)')
-          print('adapted board for 8+256: mem=0x13fe00000 userdata=40879099..61850618')
+          # upstream machines are 12GB (high RAM to 0xB00000000); this device is 8GB
+          # (high RAM 0x8C0000000..0xA00000000, cf. apply-8plus256 5 GiB window).
+          # 12-24 commit b5cd410e grew bank 1 to 8.125 GiB -> DarwinBoot touches
+          # unmapped physical memory on 8GB units -> Synchronous External AbORT.
+          old = '{"DRAM bank 1",                     0x8C0000000, 0x202000000,'
+          new = '{"DRAM bank 1",                     0x8C0000000, 0x140000000,'
+          assert s.count(old) == 1, 'DRAM bank 1 anchor not found'
+          p.write_text(s.replace(old, new, 1))
+          print('uefi DRAM bank 1 capped: 0x8C0000000 + 0x140000000 (ends 0xA00000000)')
           PY
       - name: tools
         run: |
