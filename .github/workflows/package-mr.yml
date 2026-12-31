@@ -80,6 +80,13 @@ jobs:
               assert s.count(a) == 1, a
               s = s.replace(a, b, 1)
           p.write_text(s)
+          k = pathlib.Path('UniXNU-fuxi/scripts/build-fuxi-adreno740-kits.py')
+          ks = k.read_text()
+          old = "FUXI_ZAP_SHA256 = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'"
+          assert ks.count(old) == 1, 'zap pin anchor not found'
+          new = "FUXI_ZAP_SHA256 = 'e940d474f755db3da655fcdd69a24c35d306e588b22121eb1505d7a5c132fe61'"
+          k.write_text(ks.replace(old, new, 1))
+          print('zap pin overridden to this device sha (e940d474, 12088B)')
           print('adapted board for 8+256: mem=0x13fe00000 userdata=40879099..61850618')
           PY
       - name: tools
