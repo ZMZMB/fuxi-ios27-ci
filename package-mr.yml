@@ -68,6 +68,22 @@ jobs:
       - name: adapt board for 8+256 fuxi (full apply-8plus256)
         run: |
           python3 .github/scripts/apply-8plus256.py --root UniXNU-fuxi
+      - name: adapt uefi-fuxi memory map for 8GB fuxi (cap DRAM bank 1 at 5 GiB)
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('uefi-fuxi/Platforms/Xiaomi/fuxiPkg/Library/MemoryMapLib/MemoryMapLib.c')
+          s = p.read_text()
+          # upstream machines are 12GB (high RAM to 0xB00000000); this device is 8GB
+          # (high RAM 0x8C0000000..0xA00000000, cf. apply-8plus256 5 GiB window).
+          # 12-24 commit b5cd410e grew bank 1 to 8.125 GiB -> DarwinBoot touches
+          # unmapped physical memory on 8GB units -> Synchronous External AbORT.
+          old = '{"DRAM bank 1",                     0x8C0000000, 0x202000000,'
+          new = '{"DRAM bank 1",                     0x8C0000000, 0x140000000,'
+          assert s.count(old) == 1, 'DRAM bank 1 anchor not found'
+          p.write_text(s.replace(old, new, 1))
+          print('uefi DRAM bank 1 capped: 0x8C0000000 + 0x140000000 (ends 0xA00000000)')
+          PY
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
