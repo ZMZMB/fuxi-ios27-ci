@@ -9,7 +9,7 @@ The preboot half needs /chosen/boot-manifest-hash, which this ADT does not carry
 
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8738,4 +8738,32 @@
+@@ -8997,3 +8997,31 @@
  		printf("[bluetooth-runtime] library=%d/%d executables=%d/%d\n", bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status);
  	}
 +	/* fuxi baseband firmware: ABM's "FW base path" log line says which of its paths it takes. */
@@ -40,5 +40,4 @@ The preboot half needs /chosen/boot-manifest-hash, which this ADT does not carry
 +		}
 +		printf("[baseband-fw] standalone stage %d status %d, private logging %d\n", bbfw_stage, bbfw_status, bbfw_logging_error);
 +	}
- 	native_cryptex_os_view(p, scratch);
- 	native_gestalt_cache_drop(p, scratch);
+ 	/* fuxi AppSync (matching UniXNU-sheng): owner-signed copies at original service paths.
