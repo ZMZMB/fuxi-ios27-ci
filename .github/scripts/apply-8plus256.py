@@ -39,6 +39,8 @@ import sys
 # script, so the budget below must already account for it when the workflow sets
 # FUXI_USB_DEBUG=1.
 USB_DEBUG_DELTA = 26
+# The dsr1 image appends " data-reset=1" to unixnu.toml args at assembly time.
+DSR1_DELTA = 13
 
 SIZE_MIB = "185"
 OWNED_MEMORY_SIZE = "0x13E000000"
@@ -269,27 +271,38 @@ def main():
 
         board2 = read(board_path)
         if board2 is not None:
-            if '"fuxi-modem=1"' in board2:
-                changes.append("kernel_args: fuxi-modem=1 already present")
+            # Full QcomBaseband@V2 bring-up (proven yige Stage 7 / 460-11 on this
+            # exact 8+256 handset): mode 15 plus the seven IPA/CC knobs. The
+            # COACHZ IOKit bridge is linked by .github/scripts/install-baseband-v2.py.
+            BASEBAND_ARGS = (
+                "fuxi-modem=15", "fuxi-cc=1", "sheng-ipa-fw=1", "fuxi-ipa-hs=1",
+                "fuxi-ipa-smp2p=1", "sheng-ipa-hw=1", "fuxi-ipa-data=1",
+                "fuxi-ipa-txstatus=0",
+            )
+            if all('"%s"' % a in board2 for a in BASEBAND_ARGS):
+                changes.append("kernel_args: QcomBaseband@V2 bring-up args already present")
             else:
-                anchor = '  "interrupt-masked-debug-mode=0",\n'
+                # Remove the survey-mode knob before choosing the insertion
+                # anchor, so the anchor can never be the line we just deleted.
+                old = '  "fuxi-modem=1",\n'
+                if old in board2:
+                    board2 = board2.replace(old, "", 1)
+                anchor = '  "smp=1",\n'
                 if anchor in board2:
-                    board2 = board2.replace(anchor, anchor + '  "fuxi-modem=1",\n', 1)
-                    changes.append("kernel_args: + fuxi-modem=1 (after interrupt-masked-debug-mode=0)")
+                    board2 = board2.replace(
+                        anchor,
+                        anchor + "".join('  "%s",\n' % a for a in BASEBAND_ARGS), 1)
+                    changes.append("kernel_args: + QcomBaseband@V2 (%d args, fuxi-modem=15)" % len(BASEBAND_ARGS))
                 else:
-                    problems.append('board.toml: kernel_args anchor "interrupt-masked-debug-mode=0" not found')
+                    problems.append('board.toml: kernel_args baseband anchor "smp=1" not found')
                 write(board_path, board2, args.check)
 
             # The 1000 B kernel command line limit is enforced by
             # scripts/unixnu/payload.py (the DarwinBoot UEFI loader copies the
             # command line into a 1024 B buffer and refuses a longer one). It is
-            # authoritative and cannot be relaxed. When the workflow will also
-            # enable usb debug serial mode (FUXI_USB_DEBUG=1), reserve the +26 B
-            # delta here. Trim order, cheapest semantics first:
-            #   1) cpufreq-boost-max-c=65 (-23 B): purely a thermal comfort knob,
-            #      the driver default is 75 and runs fine on hardware.
-            #   2) interrupt-masked-debug-mode=0 (-30 B): the V60 recipe ran on
-            #      real hardware without it.
+            # authoritative and cannot be relaxed. Reserve both the +26 B usb
+            # debug step delta and the +13 B dsr1 data-reset=1 delta so both
+            # delivered images fit. Trim order, cheapest semantics first.
             final_cmdline = kernel_cmdline(board2)
             extra = USB_DEBUG_DELTA if os.environ.get("FUXI_USB_DEBUG") == "1" else 0
             trims = [
@@ -297,8 +310,18 @@ def main():
                  "kernel_args: dropped cpufreq-boost-max-c=65 (-23 B, driver default 75)"),
                 ("interrupt-masked-debug-mode=0", '  "interrupt-masked-debug-mode=0",\n',
                  "kernel_args: dropped interrupt-masked-debug-mode=0 (-30 B, V60 recipe)"),
+                ("sched_preemption_disable_debug_mode=0", '  "sched_preemption_disable_debug_mode=0",\n',
+                 "kernel_args: dropped sched_preemption_disable_debug_mode=0 (-39 B, debug only)"),
+                ("kt_fixed_zones=120", '  "kt_fixed_zones=120",\n',
+                 "kernel_args: dropped kt_fixed_zones=120 (-19 B, VM zone tuning default)"),
+                ("use_contiguous_hint=0", '  "use_contiguous_hint=0",\n',
+                 "kernel_args: dropped use_contiguous_hint=0 (-22 B, VM hint default)"),
+                ("owner-staged-apps=1", '  "owner-staged-apps=1",\n',
+                 "kernel_args: dropped owner-staged-apps=1 (-21 B, apps already staged)"),
+                ("owner-dataprotect=1", '  "owner-dataprotect=1",\n',
+                 "kernel_args: dropped owner-dataprotect=1 (-20 B, keybags init works without)"),
             ]
-            over = final_cmdline is not None and len(final_cmdline.encode()) + extra > 1000
+            over = final_cmdline is not None and len(final_cmdline.encode()) + extra + DSR1_DELTA > 1000
             for label, needle, msg in trims:
                 if not over:
                     break
@@ -306,19 +329,20 @@ def main():
                     board2 = board2.replace(needle, "", 1)
                     write(board_path, board2, args.check)
                     final_cmdline = kernel_cmdline(board2)
-                    over = final_cmdline is not None and len(final_cmdline.encode()) + extra > 1000
+                    over = final_cmdline is not None and len(final_cmdline.encode()) + extra + DSR1_DELTA > 1000
                     changes.append("kernel_args: %s" % msg)
                 else:
-                    problems.append("kernel cmdline over budget (%d B + %d usb_debug) and %s "
-                                    "not present to trim" % (len(final_cmdline.encode()), extra, label))
-                    break
+                    # Earlier upstream versions already dropped this knob; skip
+                    # to the next trim candidate.
+                    changes.append("kernel_args: trim candidate not present (skipped): %s" % label)
+                    continue
             if final_cmdline is not None:
                 if over:
-                    problems.append("kernel cmdline still %d B (+%d usb_debug) after all trims "
-                                    "(limit 1000 B)" % (len(final_cmdline.encode()), extra))
+                    problems.append("kernel cmdline still %d B (+%d usb_debug +%d dsr1) after all trims "
+                                    "(limit 1000 B)" % (len(final_cmdline.encode()), extra, DSR1_DELTA))
                 else:
-                    changes.append("kernel cmdline %d B (+%d usb_debug) (<= 1000 B)"
-                                   % (len(final_cmdline.encode()), extra))
+                    changes.append("kernel cmdline %d B (+%d usb_debug +%d dsr1) (<= 1000 B)"
+                                   % (len(final_cmdline.encode()), extra, DSR1_DELTA))
 
     # ---- adhoc appbundles: AMFI CS_SIGNED fallback for third-party apps ----
     # Kerfand/UniXNU-fuxi commit 1bc98e6e (2026-12-11): when mac_vnode_check_

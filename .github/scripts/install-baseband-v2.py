@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Install the proven QcomBaseband@V2 (COACHZ) cellular bridge and thermal/swap fixes
+into a pinned Mrioosts/UniXNU-fuxi tree for the 8+256 fuxi port.
+
+Three deterministic, anchor-asserted edits:
+  1. overlay package/baseband/* (40 files, base64 tar.gz stored in this CI repo)
+     and replace the pinned GNSS-only compile loop in
+     scripts/build-fuxi-touch-hid-27.py with the proven Stage-7 modem compile
+     block (FuxiModemProbe + Rmtfs + Tftp + ModemGlink + modem_qrtr +
+     fuxi_modem + fuxi_ipa + coachz_baseband + ...).
+  2. add com.apple.PosterBoard to lite_jobs[] in package/BootWatchdogPolicy.c:
+     lite=1 writes /private/var/db/com.apple.xpc.launchd/disabled.plist at boot,
+     killing the PosterBoard -> AegirPoster SIGABRT crash loop (CPU 100%, 82 C).
+  3. create /private/var/vm in the early Data seed: XNU's swapfile init runs
+     before the real Data volume mounts and failed with "Failed to open swap
+     file 30" because that directory did not exist in scratch-data.img.
+
+Idempotent; fails loudly if an upstream anchor moves.
+"""
+import argparse
+import base64
+import io
+import pathlib
+import sys
+import tarfile
+
+CI_REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+
+MODEM_BLOCK = '''    # Cellular bridge (proven QcomBaseband@V2 / yige Stage 7): full FuxiModem +
+    # IPA + COACHZ AppleBaseband facade over QRTR/QMI. Dormant unless
+    # fuxi-modem=15 is set; COACHZ is on by default and publishes the IOKit
+    # baseband classes CommCenter/ABM expect.
+    FUXI_MODEM_CONST_TO_DATA = {
+        'FuxiModemProbe', 'FuxiModemRmtfs', 'FuxiModemTftp', 'ModemGlink', 'modem_qrtr',
+        'fuxi_modem', 'fuxi_ipa', 'FuxiModemFirmware', 'FuxiRpmhCorner', 'FuxiModemStubs', 'coachz_baseband',
+    }
+    def modem_const_to_data(stem, obj):
+        if stem in FUXI_MODEM_CONST_TO_DATA:
+            tmp = Path(str(obj) + '.r.o')
+            run(['xcrun', 'ld', '-r', '-arch', 'arm64e',
+                 '-rename_section', '__DATA', '__const', '__DATA', '__data', str(obj), '-o', str(tmp)])
+            tmp.replace(obj)
+    pkg_bb = pkg / 'baseband'
+    modem_inc = ['-I', pkg_bb, '-I', ROOT / 'kits/Sm8550Platform',
+                 '-I', ROOT / 'kits/ArmSmmu4K', '-Oz', '-Wno-error', '-w']
+    modem_objects = []
+    for src_name in ('FuxiModemProbe.cpp', 'FuxiModemRmtfs.cpp', 'FuxiModemTftp.cpp', 'coachz_baseband.cpp'):
+        src_p = pkg_bb / src_name
+        dst = OUT / ('bb_' + src_p.stem + '.o')
+        compile_from_record(cxx_rec, src_p, dst, extra=modem_inc, is_cpp=True)
+        modem_const_to_data(src_p.stem, dst)
+        if src_p.stem == 'coachz_baseband':
+            late = OUT / 'coachz_baseband.late.o'
+            run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+                 '--globalize-symbol=__GLOBAL__sub_I_coachz_baseband.cpp', dst, late])
+            dst = late
+        modem_objects.append(dst)
+    # coachz_bb_pdp.cpp is #included by coachz_baseband.cpp (line 2494) and
+    # FuxiModemStubs.c duplicates fuxi_gnss_display_power from fuxi_modem.c:
+    # neither may be compiled as a separate translation unit.
+    for src_name in ('ModemGlink.c', 'modem_qrtr.c', 'fuxi_modem.c', 'fuxi_ipa.c',
+                     'FuxiModemFirmware.c', 'FuxiRpmhCorner.c'):
+        src_p = pkg_bb / src_name
+        dst = OUT / ('bb_' + src_p.stem + '.o')
+        rec = bsd_rec if src_name in ('fuxi_modem.c', 'fuxi_ipa.c', 'FuxiModemFirmware.c') else c_rec
+        compile_from_record(rec, src_p, dst, extra=modem_inc, is_cpp=False)
+        modem_const_to_data(src_p.stem, dst)
+        modem_objects.append(dst)
+'''
+
+PINNED_GNSS_START = "    # SM8550 MPSS GNSS / QMI LOC transport (shares ADSP IPCC + AOP QMP; publishes FuxiGnss IOService).\n"
+PINNED_GNSS_END = "    for src in (\n        pkg / 'FatVolume.c',\n"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    root = pathlib.Path(args.root)
+    problems = []
+
+    # ---- 1. overlay baseband sources -----------------------------------------
+    b64 = CI_REPO / "vendor" / "fuxi-baseband-v2.tgz.b64"
+    if not b64.is_file():
+        problems.append("missing %s" % b64)
+    else:
+        tgz = base64.b64decode(b64.read_bytes())
+        with tarfile.open(fileobj=io.BytesIO(tgz), mode="r:gz") as t:
+            names = t.getnames()
+            assert all(n.startswith("baseband/") and "/" not in n[len("baseband/"):] for n in names), \
+                "unsafe tar member"
+            if not args.check:
+                t.extractall(root / "package")
+        print("[bb-v2] overlaid %d files into %s/package/baseband/" % (len(names), root))
+
+    # ---- 2. build script compile block ---------------------------------------
+    bscript = root / "scripts" / "build-fuxi-touch-hid-27.py"
+    if not bscript.is_file():
+        problems.append("missing %s" % bscript)
+    else:
+        s = bscript.read_text(encoding="utf-8")
+        if MODEM_BLOCK in s:
+            print("[bb-v2] build script already has the COACHZ compile block")
+        else:
+            i = s.find(PINNED_GNSS_START)
+            j = s.find(PINNED_GNSS_END)
+            if i < 0 or j <= i:
+                problems.append("build script: GNSS pinned compile loop anchors not found (%d,%d)" % (i, j))
+            else:
+                s = s[:i] + MODEM_BLOCK + "\n" + s[j:]
+                anchor = "        *adsp_battery_objects,\n"
+                if s.count(anchor) != 1:
+                    problems.append("build script: archive objects anchor not unique (%d)" % s.count(anchor))
+                else:
+                    s = s.replace(anchor, anchor + "        *modem_objects,\n", 1)
+                    compile(s, str(bscript), "exec")
+                    if not args.check:
+                        bscript.write_text(s, encoding="utf-8")
+                    print("[bb-v2] build script: GNSS loop replaced by Stage-7 COACHZ modem block")
+
+    # ---- 3. disable PosterBoard crash loop via lite_jobs ----------------------
+    wd = root / "package" / "BootWatchdogPolicy.c"
+    if not wd.is_file():
+        problems.append("missing %s" % wd)
+    else:
+        s = wd.read_text(encoding="utf-8")
+        old = ' "com.apple.lskdd,com.apple.airplayd";'
+        new = ' "com.apple.lskdd,com.apple.airplayd,com.apple.PosterBoard";'
+        if "com.apple.PosterBoard" in s:
+            print("[bb-v2] PosterBoard already in lite_jobs")
+        elif s.count(old) == 1:
+            if not args.check:
+                wd.write_text(s.replace(old, new, 1), encoding="utf-8")
+            print("[bb-v2] lite_jobs += com.apple.PosterBoard (zero cmdline cost)")
+        else:
+            problems.append("BootWatchdogPolicy.c: lite_jobs tail anchor not unique")
+
+    # ---- 4. /private/var/vm in early Data seed -------------------------------
+    seed = root / "scripts" / "prepare-fuxi-data-seed.py"
+    if not seed.is_file():
+        problems.append("missing %s" % seed)
+    else:
+        s = seed.read_text(encoding="utf-8")
+        old = "                        'containers/Shared/SystemGroup', 'containers/Temp',\n"
+        new = old + "                        'vm',\n"
+        if "'vm'," in s:
+            print("[bb-v2] /private/var/vm already in data seed")
+        elif s.count(old) == 1:
+            if not args.check:
+                seed.write_text(s.replace(old, new, 1), encoding="utf-8")
+            print("[bb-v2] data seed: + /private/var/vm (fixes swapfile creation)")
+        else:
+            problems.append("prepare-fuxi-data-seed.py: mkdir list anchor not unique")
+
+    if problems:
+        for p in problems:
+            print("[bb-v2] FAIL " + p, file=sys.stderr)
+        return 2
+    print("[bb-v2] OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

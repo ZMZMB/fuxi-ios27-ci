@@ -77,6 +77,9 @@ jobs:
           FUXI_USB_DEBUG: ${{ inputs.usb_debug && '1' || '0' }}
         run: |
           python3 .github/scripts/apply-8plus256.py --root UniXNU-fuxi
+      - name: install QcomBaseband@V2 cellular bridge + PosterBoard/swap fixes
+        run: |
+          python3 .github/scripts/install-baseband-v2.py --root UniXNU-fuxi
       - name: adapt uefi-fuxi memory map for 8GB fuxi (cap DRAM bank 1 at 5 GiB)
         run: |
           python3 - <<'PY'
@@ -393,7 +396,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
-          key: fuxi-data-seed-${{ inputs.os }}-60gib-v1
+          key: fuxi-data-seed-${{ inputs.os }}-60gib-v2
       - name: data seed
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
