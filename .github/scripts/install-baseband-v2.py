@@ -136,22 +136,42 @@ def main():
         else:
             problems.append("BootWatchdogPolicy.c: lite_jobs tail anchor not unique")
 
-    # ---- 4. /private/var/vm in early Data seed -------------------------------
+    # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
+    # Apply both edits to the in-memory buffer and write ONCE (two write_text
+    # calls would clobber each other).
     seed = root / "scripts" / "prepare-fuxi-data-seed.py"
     if not seed.is_file():
         problems.append("missing %s" % seed)
     else:
         s = seed.read_text(encoding="utf-8")
+        seed_changed = False
         old = "                        'containers/Shared/SystemGroup', 'containers/Temp',\n"
         new = old + "                        'vm',\n"
         if "'vm'," in s:
             print("[bb-v2] /private/var/vm already in data seed")
         elif s.count(old) == 1:
-            if not args.check:
-                seed.write_text(s.replace(old, new, 1), encoding="utf-8")
+            s = s.replace(old, new, 1)
+            seed_changed = True
             print("[bb-v2] data seed: + /private/var/vm (fixes swapfile creation)")
         else:
             problems.append("prepare-fuxi-data-seed.py: mkdir list anchor not unique")
+
+        # Python 3.15's plistlib rejects offset-aware datetimes when serializing
+        # binary plists ("can't subtract offset-naive and offset-aware datetimes").
+        # Apple plists have no timezone field; naive datetime is the UTC value.
+        dt_old = "SetupLastExit=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),"
+        dt_new = "SetupLastExit=datetime.datetime(2026, 1, 1),"
+        if dt_new in s:
+            print("[bb-v2] data seed: SetupLastExit already naive")
+        elif s.count(dt_old) == 1:
+            s = s.replace(dt_old, dt_new, 1)
+            seed_changed = True
+            print("[bb-v2] data seed: SetupLastExit naive datetime (py3.15 plistlib fix)")
+        else:
+            problems.append("prepare-fuxi-data-seed.py: SetupLastExit anchor not unique")
+
+        if seed_changed and not args.check:
+            seed.write_text(s, encoding="utf-8")
 
     if problems:
         for p in problems:
