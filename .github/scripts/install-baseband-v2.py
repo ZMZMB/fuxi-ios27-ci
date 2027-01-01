@@ -3,7 +3,9 @@
 into a pinned Mrioosts/UniXNU-fuxi tree for the 8+256 fuxi port.
 
 Three deterministic, anchor-asserted edits:
-  1. overlay package/baseband/* (40 files, base64 tar.gz stored in this CI repo)
+  1. overlay package/baseband/* (40 files) + 5 backwards-compatible superset
+     package headers/sources (FatVolume.h/.c, QcomMdt.h/.c, QcomScm.h), stored
+     as a base64 tar.gz in this CI repo
      and replace the pinned GNSS-only compile loop in
      scripts/build-fuxi-touch-hid-27.py with the proven Stage-7 modem compile
      block (FuxiModemProbe + Rmtfs + Tftp + ModemGlink + modem_qrtr +
@@ -33,7 +35,7 @@ MODEM_BLOCK = '''    # Cellular bridge (proven QcomBaseband@V2 / yige Stage 7): 
     # baseband classes CommCenter/ABM expect.
     FUXI_MODEM_CONST_TO_DATA = {
         'FuxiModemProbe', 'FuxiModemRmtfs', 'FuxiModemTftp', 'ModemGlink', 'modem_qrtr',
-        'fuxi_modem', 'fuxi_ipa', 'FuxiModemFirmware', 'FuxiRpmhCorner', 'FuxiModemStubs', 'coachz_baseband',
+        'fuxi_modem', 'fuxi_ipa', 'FuxiModemFirmware', 'FuxiRpmhCorner', 'FuxiModemStubsUfs', 'coachz_baseband',
     }
     def modem_const_to_data(stem, obj):
         if stem in FUXI_MODEM_CONST_TO_DATA:
@@ -56,11 +58,12 @@ MODEM_BLOCK = '''    # Cellular bridge (proven QcomBaseband@V2 / yige Stage 7): 
                  '--globalize-symbol=__GLOBAL__sub_I_coachz_baseband.cpp', dst, late])
             dst = late
         modem_objects.append(dst)
-    # coachz_bb_pdp.cpp is #included by coachz_baseband.cpp (line 2494) and
-    # FuxiModemStubs.c duplicates fuxi_gnss_display_power from fuxi_modem.c:
-    # neither may be compiled as a separate translation unit.
+    # coachz_bb_pdp.cpp is #included by coachz_baseband.cpp (line 2494).
+    # FuxiModemStubsUfs.c is the trimmed FuxiModemStubs.c: it keeps
+    # native_ufs_part_ready() (firmware partition readiness) without the
+    # fuxi_gnss_display_power symbol that fuxi_modem.c already defines.
     for src_name in ('ModemGlink.c', 'modem_qrtr.c', 'fuxi_modem.c', 'fuxi_ipa.c',
-                     'FuxiModemFirmware.c', 'FuxiRpmhCorner.c'):
+                     'FuxiModemFirmware.c', 'FuxiRpmhCorner.c', 'FuxiModemStubsUfs.c'):
         src_p = pkg_bb / src_name
         dst = OUT / ('bb_' + src_p.stem + '.o')
         rec = bsd_rec if src_name in ('fuxi_modem.c', 'fuxi_ipa.c', 'FuxiModemFirmware.c') else c_rec
@@ -89,11 +92,20 @@ def main():
         tgz = base64.b64decode(b64.read_bytes())
         with tarfile.open(fileobj=io.BytesIO(tgz), mode="r:gz") as t:
             names = t.getnames()
-            assert all(n.startswith("baseband/") and "/" not in n[len("baseband/"):] for n in names), \
-                "unsafe tar member"
+            assert all(n.split("/", 1)[0] in ("baseband", "compat", "stub")
+                       and "/" not in n.split("/", 1)[1] for n in names), "unsafe tar member"
+            compat = [n.split("/", 1)[1] for n in names if n.startswith("compat/")]
             if not args.check:
-                t.extractall(root / "package")
-        print("[bb-v2] overlaid %d files into %s/package/baseband/" % (len(names), root))
+                for member in t.getmembers():
+                    head, flat = member.name.split("/", 1)
+                    member.name = flat
+                    dest = root / "package" / ("baseband" if head in ("baseband", "stub") else "")
+                    t.extract(member, dest)
+        print("[bb-v2] overlaid %d baseband files + %d superset compat files into %s/package/"
+              % (len(names) - len(compat), len(compat), root))
+        mdt_h = root / "package" / "QcomMdt.h"
+        if not mdt_h.is_file() or "qcom_mdt_metadata_from_mdt" not in mdt_h.read_text(errors="replace"):
+            problems.append("QcomMdt.h missing qcom_mdt_metadata_from_mdt (compat overlay failed)")
         # Static include guard: every quoted header in the baseband sources
         # must resolve under package/ or package/baseband/ (the other -I roots
         # live in the assembled CI tree, not in the source checkout).
