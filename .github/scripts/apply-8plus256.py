@@ -11,7 +11,12 @@ Five points, in the order they bite during boot:
 
   1. board.toml  [payload] size_mib = 185
      The boot partition is 192 MiB; 192 MiB of payload overflows it.
-  2. board.toml  [memory]  owned_memory_size = 0x13FE00000   (~5 GiB)
+  2. board.toml  [memory]  owned_memory_size = 0x13E000000   (5 GiB - 32 MiB)
+     DarwinBoot places the window at align32MB(bank start) + (kernel virtual
+     base & 32MiB mask); the iOS 27 kernel base 0xfffffff007004000 yields a
+     0x1004000 offset, so the window must end 0x8C1004000 + size <=
+     0xA00000000 (the capped bank 1 end). 0x13FE00000 overflowed by ~14 MiB
+     and failed with EFI_OUT_OF_RESOURCES ("NO WINDOW" diag).
   3. board.toml  [userdata] first_lba = 40879099 / last_lba = 61850618  (80 GiB)
   4. dts/fuxi.dts memory@80000000 reg = <0x8 0xc0004000 0x1 0x3FFFB000>
   5. scripts/build-fuxi-adreno740-kits.py FUXI_ZAP_SHA256 pin -> the 8+256 firmware
@@ -36,7 +41,7 @@ import sys
 USB_DEBUG_DELTA = 26
 
 SIZE_MIB = "185"
-OWNED_MEMORY_SIZE = "0x13FE00000"
+OWNED_MEMORY_SIZE = "0x13E000000"
 FIRST_LBA = "40879099"
 LAST_LBA = "61850618"
 DTS_OLD = "reg = <0x8 0xc0004000 0x2 0x00000000>;"
