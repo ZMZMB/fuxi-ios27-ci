@@ -59,9 +59,10 @@ MODEM_BLOCK = '''    # Cellular bridge (proven QcomBaseband@V2 / yige Stage 7): 
             dst = late
         modem_objects.append(dst)
     # coachz_bb_pdp.cpp is #included by coachz_baseband.cpp (line 2494).
-    # FuxiModemStubsUfs.c is the trimmed FuxiModemStubs.c: it keeps
-    # native_ufs_part_ready() (firmware partition readiness) without the
-    # fuxi_gnss_display_power symbol that fuxi_modem.c already defines.
+    # FuxiModemStubsUfs.c is the old-line FuxiModemStubs.c: it provides
+    # native_ufs_part_ready() (firmware partition readiness) plus the GNSS
+    # compatibility symbols (fuxi_gnss_display_power / fuxi_gnss_start)
+    # that pinned FuxiBacklight.cpp / AdspProbe.cpp still call.
     for src_name in ('ModemGlink.c', 'modem_qrtr.c', 'fuxi_modem.c', 'fuxi_ipa.c',
                      'FuxiModemFirmware.c', 'FuxiRpmhCorner.c', 'FuxiModemStubsUfs.c'):
         src_p = pkg_bb / src_name
@@ -218,6 +219,33 @@ def main():
 
         if seed_changed and not args.check:
             seed.write_text(s, encoding="utf-8")
+
+    # ---- 5. weak stub for fuxi_modem_diag_resources in BootUsbDebugGlue.c ----
+    # The old-line FuxiModemProbe.cpp defines the real fuxi_modem_diag_resources
+    # (reads native_fuxi_modem_stats). Pinned BootUsbDebugGlue.c defines a strong
+    # stub returning 0; old-line BootUsbDebugGlue.c marks it __attribute__((weak))
+    # so the probe's definition wins without a duplicate-symbol link error.
+    glue = root / "package" / "BootUsbDebugGlue.c"
+    if not glue.is_file():
+        problems.append("missing %s" % glue)
+    else:
+        s = glue.read_text(encoding="utf-8")
+        old = "unsigned int\nfuxi_modem_diag_resources(void)\n"
+        new = "__attribute__((weak)) unsigned int\nfuxi_modem_diag_resources(void)\n"
+        if "__attribute__((weak)) unsigned int\nfuxi_modem_diag_resources(void)" in s:
+            print("[bb-v2] BootUsbDebugGlue.c: fuxi_modem_diag_resources already weak")
+        elif s.count(old) == 1:
+            if not args.check:
+                glue.write_text(s.replace(old, new, 1), encoding="utf-8")
+            print("[bb-v2] BootUsbDebugGlue.c: fuxi_modem_diag_resources -> weak (real definition in FuxiModemProbe.cpp)")
+        else:
+            problems.append("BootUsbDebugGlue.c: fuxi_modem_diag_resources anchor not unique")
+        # Static duplicate-definition guard for the known cross-layer symbols.
+        probe = root / "package" / "baseband" / "FuxiModemProbe.cpp"
+        if not probe.is_file() or "fuxi_modem_diag_resources(void)" not in probe.read_text(errors="replace"):
+            problems.append("FuxiModemProbe.cpp missing strong fuxi_modem_diag_resources")
+        if "__attribute__((weak)) unsigned int\nfuxi_modem_diag_resources(void)" not in glue.read_text(encoding="utf-8"):
+            problems.append("BootUsbDebugGlue.c fuxi_modem_diag_resources is not weak (would duplicate)")
 
     if problems:
         for p in problems:
