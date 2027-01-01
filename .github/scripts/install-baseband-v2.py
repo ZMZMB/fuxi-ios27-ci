@@ -21,6 +21,7 @@ import argparse
 import base64
 import io
 import pathlib
+import re
 import sys
 import tarfile
 
@@ -41,7 +42,7 @@ MODEM_BLOCK = '''    # Cellular bridge (proven QcomBaseband@V2 / yige Stage 7): 
                  '-rename_section', '__DATA', '__const', '__DATA', '__data', str(obj), '-o', str(tmp)])
             tmp.replace(obj)
     pkg_bb = pkg / 'baseband'
-    modem_inc = ['-I', pkg_bb, '-I', ROOT / 'kits/Sm8550Platform',
+    modem_inc = ['-I', pkg, '-I', pkg_bb, '-I', ROOT / 'kits/Sm8550Platform',
                  '-I', ROOT / 'kits/ArmSmmu4K', '-Oz', '-Wno-error', '-w']
     modem_objects = []
     for src_name in ('FuxiModemProbe.cpp', 'FuxiModemRmtfs.cpp', 'FuxiModemTftp.cpp', 'coachz_baseband.cpp'):
@@ -93,6 +94,20 @@ def main():
             if not args.check:
                 t.extractall(root / "package")
         print("[bb-v2] overlaid %d files into %s/package/baseband/" % (len(names), root))
+        # Static include guard: every quoted header in the baseband sources
+        # must resolve under package/ or package/baseband/ (the other -I roots
+        # live in the assembled CI tree, not in the source checkout).
+        bbdir, pkdir = root / "package" / "baseband", root / "package"
+        incs = set()
+        for p in bbdir.iterdir():
+            if p.suffix in (".c", ".cpp", ".h"):
+                incs |= set(re.findall(r'#include\s+"([^"]+)"', p.read_text(errors="replace")))
+        missing = [h for h in sorted(incs)
+                   if not (pkdir / h).is_file() and not (bbdir / h).is_file()]
+        if missing:
+            problems.append("baseband includes unresolved in package/: %s" % ", ".join(missing))
+        else:
+            print("[bb-v2] static include check: %d quoted headers resolve" % len(incs))
 
     # ---- 2. build script compile block ---------------------------------------
     bscript = root / "scripts" / "build-fuxi-touch-hid-27.py"
@@ -108,6 +123,17 @@ def main():
             if i < 0 or j <= i:
                 problems.append("build script: GNSS pinned compile loop anchors not found (%d,%d)" % (i, j))
             else:
+                # Static guard: every symbol MODEM_BLOCK needs must be defined
+                # before the insertion point (catches variable-order bugs that
+                # would otherwise only explode minutes into a CI build).
+                prefix = s[:i]
+                needed = ('pkg', 'ROOT', 'OUT', 'cxx_rec', 'c_rec', 'bsd_rec',
+                          'compile_from_record', 'run', 'llvm')
+                undef = [sym for sym in needed
+                         if not re.search(r'^\s*(?:def\s+)?%s\s*(?:=|\()' % re.escape(sym),
+                                          prefix, re.M)]
+                if undef:
+                    problems.append("MODEM_BLOCK symbols undefined before insertion: %s" % ", ".join(undef))
                 s = s[:i] + MODEM_BLOCK + "\n" + s[j:]
                 anchor = "        *adsp_battery_objects,\n"
                 if s.count(anchor) != 1:
