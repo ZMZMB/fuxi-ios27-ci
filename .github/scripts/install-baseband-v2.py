@@ -106,6 +106,14 @@ def main():
         mdt_h = root / "package" / "QcomMdt.h"
         if not mdt_h.is_file() or "qcom_mdt_metadata_from_mdt" not in mdt_h.read_text(errors="replace"):
             problems.append("QcomMdt.h missing qcom_mdt_metadata_from_mdt (compat overlay failed)")
+        stub_h = root / "package" / "baseband" / "FuxiModemStubsUfs.c"
+        if stub_h.is_file():
+            stub_s = stub_h.read_text(errors="replace")
+            for sym in ("native_ufs_part_ready", "fuxi_gnss_display_power", "fuxi_gnss_start"):
+                if sym not in stub_s:
+                    problems.append("FuxiModemStubsUfs.c missing %s" % sym)
+        else:
+            problems.append("missing FuxiModemStubsUfs.c (stub overlay failed)")
         # Static include guard: every quoted header in the baseband sources
         # must resolve under package/ or package/baseband/ (the other -I roots
         # live in the assembled CI tree, not in the source checkout).
