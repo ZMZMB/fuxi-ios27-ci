@@ -93,6 +93,39 @@ jobs:
           p.write_text(s.replace(old, new, 1))
           print('uefi DRAM bank 1 capped: 0x8C0000000 + 0x140000000 (ends 0xA00000000)')
           PY
+      - name: disable UniXNURamDiskDxe mailbox probe (0xA70FF000 is TZ-locked on 8+256 fuxi)
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('UniXNU/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c')
+          s = p.read_text()
+          # 12-19 commit 400ef2f6 added an unconditional probe of physical
+          # 0xA70FF000 (ramoops window in the fuxi memory map). On this 8+256
+          # unit the backing RAM is TZ/XBL-locked: the address IS mapped (the
+          # upstream 12-24 AT S1E1R guard passes) but every read raises a
+          # Synchronous External Abort at UEFI stage. This board never enables
+          # embed_ramdisk_in_kernel, so the mailbox transport is dead code:
+          # gate it off and always fall back to the /chosen initrd path
+          # (identical behavior to the pre-400ef2f6 UEFI, which boots here).
+          old = ('  CONST UINT64 *Mailbox = (CONST UINT64 *)(UINTN)0xA70FF000ULL;\n'
+                 '\n'
+                 '  if (IsAddressReadable ((UINT64)(UINTN)Mailbox) &&\n')
+          new = ('  CONST UINT64 *Mailbox = (CONST UINT64 *)(UINTN)0xA70FF000ULL;\n'
+                 '\n'
+                 '  /* fuxi 8+256 (ZMZMB port): physical 0xA70FF000 is TZ-locked on\n'
+                 '     this unit - any read raises a Synchronous External Abort (the\n'
+                 '     upstream AT S1E1R guard only validates the MMU mapping, which\n'
+                 '     exists). embed_ramdisk_in_kernel is off for this board, so the\n'
+                 '     mailbox transport is dead code: gate the probe off and always\n'
+                 '     fall back to /chosen. */\n'
+                 '  BOOLEAN MailboxProbeEnabled = FALSE;\n'
+                 '\n'
+                 '  if (MailboxProbeEnabled &&\n'
+                 '      IsAddressReadable ((UINT64)(UINTN)Mailbox) &&\n')
+          assert s.count(old) == 1, 'RamDiskDxe mailbox anchor not found'
+          p.write_text(s.replace(old, new, 1))
+          print('UniXNURamDiskDxe mailbox probe gated off (fallback: /chosen initrd)')
+          PY
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
