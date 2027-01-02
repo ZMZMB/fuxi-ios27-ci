@@ -454,6 +454,27 @@ jobs:
           if len(cmdline) >= 1000:
               raise SystemExit(f'kernel_args too long with usb_debug: {len(cmdline)} >= 1000')
           PY
+      - name: disable ARM_PTE_HINT contiguous hint (arm_vm_init.c:1109 assertion)
+        if: ${{ !inputs.root_image_only }}
+        working-directory: UniXNU-fuxi
+        run: |
+          python3 - <<'PY'
+          import pathlib, tomllib
+          p = pathlib.Path('board.toml')
+          text = p.read_text()
+          old = '  "-no_slto_panic",\n'
+          new = '  "use_contiguous_hint=0",\n'
+          if 'use_contiguous_hint=0' in text:
+              print('use_contiguous_hint=0 already present')
+          elif old in text:
+              p.write_text(text.replace(old, new, 1))
+              print('board.toml: -no_slto_panic -> use_contiguous_hint=0')
+          else:
+              raise SystemExit('board.toml: -no_slto_panic anchor not found')
+          cmdline = ' '.join(tomllib.loads(p.read_text())['payload']['kernel_args'])
+          print(f'kernel_args={len(cmdline)}/1000 B')
+          assert len(cmdline) <= 1000, f'kernel_args too long: {len(cmdline)}'
+          PY
       - name: package
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
