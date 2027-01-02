@@ -22,6 +22,25 @@ Three deterministic, anchor-asserted edits:
   4. add [adt.baseband.*] to board.toml so the built ADT carries /baseband with
      the Apple config blob (libTelephonyBaseband/ABM only opens a baseband node
      that has "config"; without it CommCenter fails 1:19 and there is no SIM).
+  5. add the six cellular text_fixups (2x libTelephonyCapabilities in
+     dyld_shared_cache_arm64e.19 + 4x CommCenter) to board.toml's
+     payload.text_fixups. v114's pinned board.toml only had the QuartzCore /
+     audio fixups, so although ABM opened the baseband ("took 6 properties
+     (config present)") there was no abm-helper: COACHZ ran its boot handshake
+     unassisted, dropped to low power and answered every signal query with
+     error 74. v102 (old line, same hardware, same SIM card_state=2
+     inserted=0) registered 460-11 in ~49 s with these fixups applied.
+  6. AdspProbe.cpp shared-IPCC dual-mode (fixes battery + sensors regression):
+     the baseband overlay's FuxiModemProbe attaches SPI 229 first and forwards
+     the ids via fuxi_adsp_ipcc_id, but the pinned AdspProbe fails its
+     attachIrqs() hard on kIOReturnExclusiveAccess ("[fuxi-adsp] st -5 err
+     -536870203 irq 0": -536870203 = 0xe00002c5) and never defines the strong
+     fuxi_adsp_ipcc_id that receives the forwarded ids (FuxiModemProbe only
+     has a weak no-op stub). Result: zero IPCC interrupts -> no ADSP firmware
+     handshake -> [fuxi-battery] valid 0 0 0 and [sensors] found=0. Restore
+     the old line's two pieces: tolerate ExclusiveAccess in attachIrqs, and
+     export the strong fuxi_adsp_ipcc_id event mapper (v102: st 13 irq 301,
+     battery valid 0x3fffffff).
 
 Idempotent; fails loudly if an upstream anchor moves.
 """
@@ -326,6 +345,150 @@ def main():
                 problems.append("board.toml: adt.baseband compatible missing after patch")
         except Exception as exc:
             problems.append("board.toml: baseband ADT node does not parse (%s)" % exc)
+
+    # ---- 3d. board.toml: the six cellular text_fixups (v115) ----------------
+    # v114 proved the /baseband ADT node works (AppleBaseband "took 6
+    # properties (config present)", all 22 baseband services publish, Settings
+    # shows the Cellular pane) but there is still no signal: abm-helper never
+    # starts, COACHZ runs its boot operating-mode handshake unassisted and
+    # parks in low power ("operating mode after the boot: 0 (error 0x4a)"),
+    # every signal query answers error 74. Root cause: the pinned board.toml
+    # carries only the QuartzCore/audio text_fixups; the old line's six
+    # cellular ones were never ported. They are (yige-baseband-tree/board.toml,
+    # proven on v102 with the same SIM card_state=2 inserted=0):
+    #   - dyld_shared_cache_arm64e.19+0x4fb23f0  capabilities::abs::shouldBoot()
+    #     -> "mov w0,#0; ret": BootModule::boot_sync takes Apple's "Faking
+    #     bootup" path instead of blocking on a real baseband boot.
+    #   - dyld_shared_cache_arm64e.19+0x4fb2448  capabilities::abs::
+    #     shouldBlockResets() -> "mov w0,#1; ret": blocks kCarrierBundleChange
+    #     / Crash Recovery resets (test only).
+    #   - CommCenter+0x8e1dc   handleiRatChanged: nop the cbz w8 online-check
+    #     (0x68040034 -> 1f2003d5) so the kDataContextBB iRat event is handled
+    #     even when the baseband comes online after the event fired.
+    #   - CommCenter+0xc8c63c  triggeriRatChangeEvent: nop the b.eq skip
+    #     (0x20040054 -> 1f2003d5) so every appType (data included) is re-sent
+    #     once the baseband is online.
+    #   - CommCenter+0x93504/+0x96390  Internet PDP postponement guards:
+    #     cbz -> b +0x10 (0x80000034 -> 04000014) so the context is never
+    #     blocked waiting for an Apple postponement ticket we do not have.
+    CELL_FIXUPS = (
+        '# fuxi baseband step 2: the six cellular text_fixups (v102-proven).\n'
+        '# Without them ABM opens /baseband but never starts abm-helper: COACHZ parks\n'
+        '# in low power and every signal query answers error 74 (see v114 serial).\n'
+        '# Claude 12-11: capabilities::abs::shouldBoot() (dyld .19+0x4fb23f0) -> 0,\n'
+        '# so BootModule::boot_sync takes the "Faking bootup" path.\n'
+        '  "dyld_shared_cache_arm64e.19,4fb23f0,28f60cf008211f91,00008052c0035fd6",\n'
+        '# Claude 12-11: capabilities::abs::shouldBlockResets() (dyld .19+0x4fb2448)\n'
+        '# -> 1, blocking carrier-bundle / crash-recovery resets (test only).\n'
+        '  "dyld_shared_cache_arm64e.19,4fb2448,28f60cf008411f91,20008052c0035fd6",\n'
+        '# Claude 12-12: CommCenter handleiRatChanged: nop the baseband-online\n'
+        '# check (cbz w8 -> nop) so the kDataContextBB iRat event is always handled.\n'
+        '  "CommCenter,8e1dc,68040034,1f2003d5",\n'
+        '# Claude 12-12: CommCenter triggeriRatChangeEvent: nop the b.eq skip so\n'
+        '# the transport override re-sends every appType incl. data.\n'
+        '  "CommCenter,c8c63c,20040054,1f2003d5",\n'
+        '# Claude 12-13: Internet PDP postponement guards -> b +0x10 (never block;\n'
+        '# without an Apple postponement ticket they block the Internet context).\n'
+        '  "CommCenter,93504,80000034,04000014",\n'
+        '  "CommCenter,96390,80000034,04000014",\n')
+    CELL_FIXUP_ENTRIES = (
+        "dyld_shared_cache_arm64e.19,4fb23f0,28f60cf008211f91,00008052c0035fd6",
+        "dyld_shared_cache_arm64e.19,4fb2448,28f60cf008411f91,20008052c0035fd6",
+        "CommCenter,8e1dc,68040034,1f2003d5",
+        "CommCenter,c8c63c,20040054,1f2003d5",
+        "CommCenter,93504,80000034,04000014",
+        "CommCenter,96390,80000034,04000014",
+    )
+    bt2 = root / "board.toml"
+    if not bt2.is_file():
+        problems.append("missing %s" % bt2)
+    else:
+        s = bt2.read_text(encoding="utf-8")
+        anchor = "text_fixups = [\n"
+        if '"CommCenter,8e1dc,68040034,1f2003d5"' in s:
+            print("[bb-v2] board.toml: cellular text_fixups already present")
+        elif s.count(anchor) == 1:
+            s = s.replace(anchor, anchor + CELL_FIXUPS, 1)
+            if not args.check:
+                bt2.write_text(s, encoding="utf-8")
+            print("[bb-v2] board.toml: + 6 cellular text_fixups (ABM/CommCenter signal path)")
+        else:
+            problems.append("board.toml: text_fixups anchor not unique (%d)" % s.count(anchor))
+        try:
+            import tomllib as _tomllib
+            _doc = _tomllib.loads(bt2.read_text(encoding="utf-8") if not args.check else s)
+            _tf = _doc.get("payload", {}).get("text_fixups", [])
+            for entry in CELL_FIXUP_ENTRIES:
+                if entry not in _tf:
+                    problems.append("board.toml: text_fixup missing after patch: %s" % entry)
+        except Exception as exc:
+            problems.append("board.toml: text_fixups do not parse (%s)" % exc)
+
+    # ---- 3e. AdspProbe.cpp: shared-IPCC dual mode (v115 battery fix) --------
+    # The baseband overlay's FuxiModemProbe owns SPI 229 (kSpiIpcc) and
+    # forwards every IPCC id to fuxi_adsp_ipcc_id; AdspProbe in turn forwards
+    # to fuxi_modem_ipcc_id from its own ipccIrq when it wins the attach.
+    # The pinned AdspProbe.cpp broke one half of that contract:
+    #   1. attachIrqs() fails hard on any rc from armcpu_spi_attach except
+    #      kIOReturnNotReady, so when FuxiModemProbe attached first the whole
+    #      ADSP bring-up dies at StDoorbells with rc = kIOReturnExclusiveAccess
+    #      (0xe00002c5 = -536870203; v114: "[fuxi-adsp] st -5 err -536870203
+    #      irq 0 qmp 0x1f00") and battery/sensors never get data.
+    #   2. it never defines the strong fuxi_adsp_ipcc_id, so the ids that
+    #      FuxiModemProbe forwards land in that file's weak no-op stub.
+    # Both pieces are restored verbatim from yige-baseband-tree/package/
+    # AdspProbe.cpp (v102: "[fuxi-adsp] st 13 err 0 irq 301", "[fuxi-battery]
+    # ... valid 0x3fffffff", "[sensors] found=6"). The new export goes at file
+    # scope next to fuxi_adsp_qmp_send() (which already calls wake() from
+    # there), NOT inside the anonymous namespace, so it has external linkage
+    # and overrides the weak stub.
+    adsp = root / "package" / "AdspProbe.cpp"
+    if not adsp.is_file():
+        problems.append("missing %s" % adsp)
+    else:
+        s = adsp.read_text(encoding="utf-8")
+        adsp_changed = False
+        fail_old = "    if (rc) {fail(StDoorbells, rc); return false;}\n"
+        fail_new = ("    if (rc == (int)kIOReturnExclusiveAccess) rc = 0;"
+                    "  // FuxiModemProbe holds SPI 229 and forwards via fuxi_adsp_ipcc_id\n"
+                    + fail_old)
+        if "kIOReturnExclusiveAccess) rc = 0" in s:
+            print("[bb-v2] AdspProbe.cpp: ExclusiveAccess tolerance already present")
+        elif s.count(fail_old) == 1:
+            s = s.replace(fail_old, fail_new, 1)
+            adsp_changed = True
+            print("[bb-v2] AdspProbe.cpp: attachIrqs tolerates ExclusiveAccess (FuxiModemProbe owns SPI 229)")
+        else:
+            problems.append("AdspProbe.cpp: attachIrqs fail(StDoorbells) anchor not unique (%d)" % s.count(fail_old))
+        hook = (
+            '// Shared-IPCC receive hook (v115): FuxiModemProbe owns SPI 229 and forwards\n'
+            '// every IPCC id here (its fuxi_adsp_ipcc_id is only a weak no-op stub).\n'
+            '// Same event map as ipccIrq above; file scope so the symbol is external.\n'
+            'extern "C" void fuxi_adsp_ipcc_id(uint32_t id) {\n'
+            '    uint32_t bits = 0;\n'
+            '    if (id == qcom_ipcc_id(QCOM_IPCC_CLIENT_LPASS, QCOM_IPCC_SIGNAL_SMP2P)) bits = kEvSmp2p;\n'
+            '    else if (id == qcom_ipcc_id(QCOM_IPCC_CLIENT_LPASS, QCOM_IPCC_SIGNAL_GLINK_QMP)) bits = kEvGlink;\n'
+            '    else if (id == qcom_ipcc_id(QCOM_IPCC_CLIENT_AOP, QCOM_IPCC_SIGNAL_GLINK_QMP)) bits = kEvAop;\n'
+            '    else return;\n'
+            '    native_adsp_stats[2] = native_adsp_stats[2] + 1;\n'
+            '    wake(bits);\n'
+            '}\n'
+            '\n')
+        qmp_anchor = 'extern "C" int fuxi_adsp_qmp_send(const char *msg) {'
+        if 'extern "C" void fuxi_adsp_ipcc_id(uint32_t id) {' in s:
+            print("[bb-v2] AdspProbe.cpp: fuxi_adsp_ipcc_id hook already present")
+        elif s.count(qmp_anchor) == 1:
+            s = s.replace(qmp_anchor, hook + qmp_anchor, 1)
+            adsp_changed = True
+            print("[bb-v2] AdspProbe.cpp: + strong fuxi_adsp_ipcc_id event hook (battery/sensor IRQ path)")
+        else:
+            problems.append("AdspProbe.cpp: fuxi_adsp_qmp_send anchor not unique (%d)" % s.count(qmp_anchor))
+        if adsp_changed and not args.check:
+            adsp.write_text(s, encoding="utf-8")
+        if 'extern "C" void fuxi_adsp_ipcc_id(uint32_t id) {' not in s:
+            problems.append("AdspProbe.cpp: fuxi_adsp_ipcc_id hook missing after patch")
+        if "kIOReturnExclusiveAccess) rc = 0" not in s:
+            problems.append("AdspProbe.cpp: ExclusiveAccess tolerance missing after patch")
 
     # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
     # Apply both edits to the in-memory buffer and write ONCE (two write_text
