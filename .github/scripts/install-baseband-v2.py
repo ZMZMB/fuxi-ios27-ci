@@ -41,6 +41,18 @@ Three deterministic, anchor-asserted edits:
      the old line's two pieces: tolerate ExclusiveAccess in attachIrqs, and
      export the strong fuxi_adsp_ipcc_id event mapper (v102: st 13 irq 301,
      battery valid 0x3fffffff).
+  7. AdrenoMetal bridge: stop refusing render passes that set the
+     tile/imageblock fields (v116, the desktop freeze driver). AegirPoster
+     (Astronomy wallpaper) sets tileWidth/tileHeight/imageblockSampleLength/
+     threadgroupMemoryLength on its render pass descriptors;
+     nmb_render_encoder_new in bridge/NativeMetalObjects.rs answered with
+     Err("upstream runtime does not implement tile/imageblock render-pass
+     fields") -> [fuxi-metal-refuse] -> SIGABRT -> PosterBoard re-launches the
+     extension -> "Too many corpses" -> SBRestartManager respring -> the
+     screen pipeline freezes (v114). The pass descriptor never used the
+     fields (Metal's defaults are 0), so ignore them (log once) instead of
+     refusing; tile SHADER draws still refuse separately if the app uses
+     them.
 
 Idempotent; fails loudly if an upstream anchor moves.
 """
@@ -489,6 +501,62 @@ def main():
             problems.append("AdspProbe.cpp: fuxi_adsp_ipcc_id hook missing after patch")
         if "kIOReturnExclusiveAccess) rc = 0" not in s:
             problems.append("AdspProbe.cpp: ExclusiveAccess tolerance missing after patch")
+
+    # ---- 3f. AdrenoMetal bridge: soft-ignore tile/imageblock pass fields ----
+    # AegirPoster (the Astronomy wallpaper extension) sets tileWidth/tileHeight/
+    # imageblockSampleLength/threadgroupMemoryLength on its render pass
+    # descriptors. nmb_render_encoder_new in drivers/AdrenoMetal/bridge/
+    # NativeMetalObjects.rs (built into the GPU addon) refused the whole encoder
+    # with Err("upstream runtime does not implement tile/imageblock render-pass
+    # fields") -> "[fuxi-metal-refuse] ... #1: renderCommandEncoder: upstream
+    # runtime does not implement tile/imageblock render-pass fields" -> SIGABRT
+    # -> PosterBoard re-spawns the extension (13 corpse storms in v114) ->
+    # SBRestartManager respring -> DPU flips stop (the desktop freeze).
+    # The refused fields were never copied into the runtime's pass descriptor
+    # anyway (Metal's defaults are 0), so ignoring them is behavior-preserving
+    # for every app that renders today; only the hard refusal goes away. Tile
+    # SHADER draws keep their own "does not implement tile shaders" refusals,
+    # so a real tile pipeline still fails loudly, one draw in, not once per pass.
+    # The bridge wrapper is NOT covered by check-metal2vulkan-pin.py (that pin
+    # guards the translated metal2vulkan runtime source, not this ABI shim).
+    # This edit lives outside --root: the bridge is checked out as
+    # <workspace>/UniXNU/drivers/AdrenoMetal (submodule of Mrioosts/UniXNU).
+    bridge = CI_REPO / "UniXNU" / "drivers" / "AdrenoMetal" / "bridge" / "NativeMetalObjects.rs"
+    if not bridge.is_file():
+        problems.append("missing %s (AdrenoMetal bridge checkout)" % bridge)
+    else:
+        s = bridge.read_text(encoding="utf-8")
+        refuse_old = (
+            '        if d.tile_width != 0 || d.tile_height != 0 || d.imageblock_sample_length != 0 || d.threadgroup_memory_length != 0 {\n'
+            '            return Err("upstream runtime does not implement tile/imageblock render-pass fields".into());\n'
+            '        }\n')
+        refuse_new = (
+            '        // v116 fuxi: AegirPoster sets these; refusing the encoder SIGABRT-looped\n'
+            '        // PosterBoard until the screen pipeline froze (v114 "Too many corpses").\n'
+            '        // The pass descriptor never carried the fields (Metal defaults are 0), so\n'
+            '        // ignore them; tile shader draws still refuse separately per draw call.\n'
+            '        if d.tile_width != 0 || d.tile_height != 0 || d.imageblock_sample_length != 0 || d.threadgroup_memory_length != 0 {\n'
+            '            static WARNED: std::sync::Once = std::sync::Once::new();\n'
+            '            WARNED.call_once(|| {\n'
+            '                eprintln!("{} render pass: ignoring tile/imageblock fields (w={} h={} ib={} tg={})",\n'
+            '                          diagnostic_stamp(), d.tile_width, d.tile_height,\n'
+            '                          d.imageblock_sample_length, d.threadgroup_memory_length);\n'
+            '            });\n'
+            '        }\n')
+        marker = "ignoring tile/imageblock fields"
+        if marker in s:
+            print("[bb-v2] AdrenoMetal bridge: tile/imageblock fields already ignored")
+        elif s.count(refuse_old) == 1:
+            s = s.replace(refuse_old, refuse_new, 1)
+            if not args.check:
+                bridge.write_text(s, encoding="utf-8")
+            print("[bb-v2] AdrenoMetal bridge: tile/imageblock pass fields -> warn-and-ignore (AegirPoster SIGABRT loop)")
+        else:
+            problems.append("AdrenoMetal bridge: tile/imageblock refuse anchor not unique (%d)" % s.count(refuse_old))
+        if marker not in s:
+            problems.append("AdrenoMetal bridge: tile/imageblock ignore missing after patch")
+        if "upstream runtime does not implement tile/imageblock render-pass fields" in s:
+            problems.append("AdrenoMetal bridge: hard tile/imageblock refuse still present after patch")
 
     # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
     # Apply both edits to the in-memory buffer and write ONCE (two write_text
