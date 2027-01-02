@@ -19,6 +19,9 @@ Three deterministic, anchor-asserted edits:
   3. create /private/var/vm in the early Data seed: XNU's swapfile init runs
      before the real Data volume mounts and failed with "Failed to open swap
      file 30" because that directory did not exist in scratch-data.img.
+  4. add [adt.baseband.*] to board.toml so the built ADT carries /baseband with
+     the Apple config blob (libTelephonyBaseband/ABM only opens a baseband node
+     that has "config"; without it CommCenter fails 1:19 and there is no SIM).
 
 Idempotent; fails loudly if an upstream anchor moves.
 """
@@ -266,6 +269,63 @@ def main():
             hp.write_text(s, encoding="utf-8")
         if "native_fuxi_modem_probe()" not in s or "modemMode" not in s:
             problems.append("HidInputProbe.cpp: modem probe thread missing after patch")
+
+    # ---- 3c. board.toml: emit the /baseband ADT node (v114) -----------------
+    # The pinned Mrioosts board.toml dropped the old line's [adt.baseband.*]
+    # sections, so the built ADT has NO /baseband node (v113 adt payload: zero
+    # 'baseband' bytes). coachz_baseband.cpp publishes AppleBaseband by copying
+    # the properties of IODeviceTree:/baseband, and libTelephonyBaseband only
+    # finds/opens the controller when that node carries "config": v113 log
+    # "AppleBaseband took 0 properties from IODeviceTree:/baseband (config
+    # MISSING)" -> ABM never opens the baseband (no host DMS operating-mode
+    # request; v102 had "host cid 5 msg 0x2d request mode -1"), CommCenter
+    # stays alive but every CoreTelephony call fails 1:19 "Operation not
+    # supported by device" and there is no subscription. Values are verbatim
+    # from Apple's iOS 27 DeviceTree.v57ap.im4p (24A446): device_type,
+    # compatible, class, default-options, config (+ implicit name = 6 props,
+    # matching v102's "took 6 properties ... (config present)").
+    # UniXNU's current devicetree.py emits any extra [adt.<name>] platform
+    # table as a child node, so no generator patch is needed.
+    bt = root / "board.toml"
+    if not bt.is_file():
+        problems.append("missing %s" % bt)
+    else:
+        s = bt.read_text(encoding="utf-8")
+        bb_block = (
+            '# fuxi baseband step 1: /baseband ADT node from Apple iOS 27 DeviceTree.v57ap (24A446).\n'
+            '# _LimitLoadToDeviceTree baseband for the CommCenter job; AppleBaseband needs "config"\n'
+            '# or ABM never opens the controller ("config MISSING" -> CoreTelephony 1:19).\n'
+            '[adt.baseband.string]\n'
+            'device_type = "baseband"\n'
+            'compatible = "baseband,n41"\n'
+            '\n'
+            '[adt.baseband.u32]\n'
+            'class = 3\n'
+            '"default-options" = 4\n'
+            '\n'
+            '[adt.baseband.bytes]\n'
+            'config = "fa000000f401000000000000e8030000640000006400000000000000000000000000000064000000"\n'
+            '\n')
+        anchor = "[adt.buttons.string]\n"
+        if "[adt.baseband.string]" in s:
+            print("[bb-v2] board.toml: /baseband ADT node already present")
+        elif s.count(anchor) == 1:
+            s = s.replace(anchor, bb_block + anchor, 1)
+            if not args.check:
+                bt.write_text(s, encoding="utf-8")
+            print("[bb-v2] board.toml: + /baseband ADT node (config present, ABM can open AppleBaseband)")
+        else:
+            problems.append("board.toml: adt.buttons.string anchor not unique")
+        try:
+            import tomllib as _tomllib
+            _doc = _tomllib.loads(bt.read_text(encoding="utf-8") if not args.check else s)
+            _bb = _doc.get("adt", {}).get("baseband", {})
+            if _bb.get("bytes", {}).get("config") != "fa000000f401000000000000e8030000640000006400000000000000000000000000000064000000":
+                problems.append("board.toml: adt.baseband config missing after patch")
+            if _bb.get("string", {}).get("compatible") != "baseband,n41":
+                problems.append("board.toml: adt.baseband compatible missing after patch")
+        except Exception as exc:
+            problems.append("board.toml: baseband ADT node does not parse (%s)" % exc)
 
     # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
     # Apply both edits to the in-memory buffer and write ONCE (two write_text
