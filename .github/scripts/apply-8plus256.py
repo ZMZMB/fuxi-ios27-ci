@@ -303,6 +303,16 @@ def main():
             # authoritative and cannot be relaxed. Reserve both the +26 B usb
             # debug step delta and the +13 B dsr1 data-reset=1 delta so both
             # delivered images fit. Trim order, cheapest semantics first.
+            # Two knobs are load-bearing and must never be trimmed:
+            #   use_contiguous_hint=0 : arm_vm_init.c:1109 asserts
+            #     (ptte & ARM_PTE_HINT) == (ptmp & ARM_PTE_HINT) once the L3
+            #     entries are live; 067_native-4k-block-split strips HINT on
+            #     some 2 MB blocks, so without it early VM init panics.
+            #   owner-staged-apps=1 : fuxi-staged-apps-union.patch mounts the OS
+            #     volume's /private/var/staged_system_apps (Weather, Calendar,
+            #     Notes, Maps, Safari, Camera, Photos, ...) as a read-only
+            #     bindfs union over /Applications. Without it the home screen
+            #     only has the OS root's Settings + Phone (v110 regression).
             final_cmdline = kernel_cmdline(board2)
             extra = USB_DEBUG_DELTA if os.environ.get("FUXI_USB_DEBUG") == "1" else 0
             trims = [
@@ -314,13 +324,14 @@ def main():
                  "kernel_args: dropped sched_preemption_disable_debug_mode=0 (-39 B, debug only)"),
                 ("kt_fixed_zones=120", '  "kt_fixed_zones=120",\n',
                  "kernel_args: dropped kt_fixed_zones=120 (-19 B, VM zone tuning default)"),
-                ("use_contiguous_hint=0", '  "use_contiguous_hint=0",\n',
-                 "kernel_args: dropped use_contiguous_hint=0 (-22 B, VM hint default)"),
-                ("owner-staged-apps=1", '  "owner-staged-apps=1",\n',
-                 "kernel_args: dropped owner-staged-apps=1 (-21 B, apps already staged)"),
+                ("fuxi-ipa-txstatus=0", '  "fuxi-ipa-txstatus=0",\n',
+                 "kernel_args: dropped fuxi-ipa-txstatus=0 (-20 B, driver treats unset as 0)"),
                 ("owner-dataprotect=1", '  "owner-dataprotect=1",\n',
-                 "kernel_args: dropped owner-dataprotect=1 (-20 B, keybags init works without)"),
+                 "kernel_args: dropped owner-dataprotect=1 (-20 B, only PosterBoard's poster store needs the class xattr)"),
+                ("-no_slto_panic", '  "-no_slto_panic",\n',
+                 "kernel_args: dropped -no_slto_panic (-14 B, superseded by use_contiguous_hint=0; v110/v110b booted without it)"),
             ]
+            REQUIRED_ARGS = ("use_contiguous_hint=0", "owner-staged-apps=1")
             over = final_cmdline is not None and len(final_cmdline.encode()) + extra + DSR1_DELTA > 1000
             for label, needle, msg in trims:
                 if not over:
@@ -343,6 +354,9 @@ def main():
                 else:
                     changes.append("kernel cmdline %d B (+%d usb_debug +%d dsr1) (<= 1000 B)"
                                    % (len(final_cmdline.encode()), extra, DSR1_DELTA))
+                for keep in REQUIRED_ARGS:
+                    if keep not in final_cmdline.split():
+                        problems.append("kernel cmdline lost required arg %s" % keep)
 
     # ---- adhoc appbundles: AMFI CS_SIGNED fallback for third-party apps ----
     # Kerfand/UniXNU-fuxi commit 1bc98e6e (2026-12-11): when mac_vnode_check_

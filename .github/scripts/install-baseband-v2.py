@@ -10,9 +10,10 @@ Three deterministic, anchor-asserted edits:
      scripts/build-fuxi-touch-hid-27.py with the proven Stage-7 modem compile
      block (FuxiModemProbe + Rmtfs + Tftp + ModemGlink + modem_qrtr +
      fuxi_modem + fuxi_ipa + coachz_baseband + ...).
-  2. add com.apple.PosterBoard to lite_jobs[] in package/BootWatchdogPolicy.c:
-     lite=1 writes /private/var/db/com.apple.xpc.launchd/disabled.plist at boot,
-     killing the PosterBoard -> AegirPoster SIGABRT crash loop (CPU 100%, 82 C).
+  2. lite_jobs[] in package/BootWatchdogPolicy.c: drop com.apple.CommCenter
+     (lite=1 writes disabled.plist at boot; upstream disabled CommCenter, which
+     killed cellular from v103 on) and keep com.apple.PosterBoard disabled
+     (PosterBoard -> AegirPoster SIGABRT loop, CPU 100%, 82 C).
   3. create /private/var/vm in the early Data seed: XNU's swapfile init runs
      before the real Data volume mounts and failed with "Failed to open swap
      file 30" because that directory did not exist in scratch-data.img.
@@ -166,22 +167,49 @@ def main():
                         bscript.write_text(s, encoding="utf-8")
                     print("[bb-v2] build script: GNSS loop replaced by Stage-7 COACHZ modem block")
 
-    # ---- 3. disable PosterBoard crash loop via lite_jobs ----------------------
+    # ---- 3. lite_jobs: re-enable CommCenter (cellular), keep PosterBoard off
+    # lite=1 writes /private/var/db/com.apple.xpc.launchd/disabled.plist before
+    # launchd starts. Upstream lite_jobs lists com.apple.CommCenter first, which
+    # kills the whole cellular stack: from v103 on the daemon never ran, so no
+    # QMI traffic, no 460-11 registration and no signal even though COACHZ and
+    # the modem firmware were loaded. The v92 build that registered 460-11 ran
+    # with CommCenter alive under lite=1. Remove it so CommCenter and
+    # AppleBasebandManager can drive the COACHZ bridge.
+    # PosterBoard stays disabled: re-enabling it brings back the
+    # PosterBoard -> AegirPoster SIGABRT loop (the GPU runtime refuses Metal
+    # tile/imageblock render passes, CPU 100%, 82 C). The wallpaper therefore
+    # stays black until those render passes are implemented.
     wd = root / "package" / "BootWatchdogPolicy.c"
     if not wd.is_file():
         problems.append("missing %s" % wd)
     else:
         s = wd.read_text(encoding="utf-8")
+        wd_changed = False
+        cc_old = ' "com.apple.CommCenter,"\n'
+        if cc_old in s:
+            s = s.replace(cc_old, "", 1)
+            wd_changed = True
+            print("[bb-v2] lite_jobs -= com.apple.CommCenter (cellular stack enabled)")
+        elif "com.apple.CommCenter" in s:
+            problems.append("BootWatchdogPolicy.c: com.apple.CommCenter not in expected lite_jobs form")
+        else:
+            print("[bb-v2] CommCenter already removed from lite_jobs")
         old = ' "com.apple.lskdd,com.apple.airplayd";'
         new = ' "com.apple.lskdd,com.apple.airplayd,com.apple.PosterBoard";'
         if "com.apple.PosterBoard" in s:
             print("[bb-v2] PosterBoard already in lite_jobs")
         elif s.count(old) == 1:
-            if not args.check:
-                wd.write_text(s.replace(old, new, 1), encoding="utf-8")
+            s = s.replace(old, new, 1)
+            wd_changed = True
             print("[bb-v2] lite_jobs += com.apple.PosterBoard (zero cmdline cost)")
         else:
             problems.append("BootWatchdogPolicy.c: lite_jobs tail anchor not unique")
+        if wd_changed and not args.check:
+            wd.write_text(s, encoding="utf-8")
+        if "com.apple.CommCenter" in s:
+            problems.append("BootWatchdogPolicy.c: com.apple.CommCenter still in lite_jobs (no cellular)")
+        if "com.apple.lskdd,com.apple.airplayd,com.apple.PosterBoard" not in s:
+            problems.append("BootWatchdogPolicy.c: PosterBoard not disabled in lite_jobs")
 
     # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
     # Apply both edits to the in-memory buffer and write ONCE (two write_text
