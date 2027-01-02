@@ -218,6 +218,55 @@ def main():
         if "com.apple.NanoUniverse.AegirProxyApp.AegirPoster" not in s:
             problems.append("BootWatchdogPolicy.c: Astronomy AegirPoster not disabled in lite_jobs")
 
+    # ---- 3b. start the modem probe from HidInputProbe (missing wire-up) -----
+    # The old-line tree's native_hid_input_probe() starts a kernel thread that
+    # calls native_fuxi_modem_probe() when the fuxi-modem boot-arg is nonzero.
+    # The pinned Mrioosts tree dropped that thread: with the injected baseband
+    # sources the driver is linked but never entered (v111 serial: zero
+    # FUXI_MODEM/COACHZ lines, QRTR only the ADSP's 11 services, no modem
+    # node; CommCenter starts but CoreTelephony answers "Operation not
+    # supported by device"). Restore the trigger, same shape as yige Stage-7.
+    hp = root / "package" / "HidInputProbe.cpp"
+    if not hp.is_file():
+        problems.append("missing %s" % hp)
+    else:
+        s = hp.read_text(encoding="utf-8")
+        hp_changed = False
+        ext_old = 'extern "C" void fuxi_backlight_probe(void);\n'
+        ext_new = (ext_old +
+                   'extern "C" void native_fuxi_modem_probe(void); // FuxiModemProbe.cpp, boot-arg fuxi-modem=N\n')
+        modem_block = (
+            '    sheng_audio_probe();     // Dual CS35L41 + AudioReach + ShengAudio service (default audio=1; audio=0 disables), see AudioProbe.cpp\n'
+            '    {\n'
+            '        unsigned modemMode = 0;\n'
+            '        if (PE_parse_boot_argn("fuxi-modem", &modemMode, sizeof modemMode) && modemMode != 0) {\n'
+            '            thread_t modemThread = nullptr;\n'
+            '            if (kernel_thread_start([](void *, wait_result_t) { native_fuxi_modem_probe(); }, nullptr, &modemThread) == KERN_SUCCESS && modemThread) {\n'
+            '                thread_deallocate(modemThread);\n'
+            '            }\n'
+            '        }\n'
+            '    }\n')
+        call_re = re.compile(r'^    sheng_audio_probe\(\);[^\n]*\n', re.M)
+        if "native_fuxi_modem_probe" in s:
+            print("[bb-v2] HidInputProbe already starts the modem probe")
+        else:
+            anchor_ok = True
+            if s.count(ext_old) != 1:
+                problems.append("HidInputProbe.cpp: fuxi_backlight_probe extern anchor not unique")
+                anchor_ok = False
+            if len(call_re.findall(s)) != 1:
+                problems.append("HidInputProbe.cpp: sheng_audio_probe call anchor not unique")
+                anchor_ok = False
+            if anchor_ok:
+                s = call_re.sub(lambda m: modem_block, s, count=1)
+                s = s.replace(ext_old, ext_new, 1)
+                hp_changed = True
+                print("[bb-v2] HidInputProbe: starts native_fuxi_modem_probe() thread (fuxi-modem!=0)")
+        if hp_changed and not args.check:
+            hp.write_text(s, encoding="utf-8")
+        if "native_fuxi_modem_probe()" not in s or "modemMode" not in s:
+            problems.append("HidInputProbe.cpp: modem probe thread missing after patch")
+
     # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
     # Apply both edits to the in-memory buffer and write ONCE (two write_text
     # calls would clobber each other).
