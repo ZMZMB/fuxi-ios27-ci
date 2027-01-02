@@ -12,8 +12,10 @@ Three deterministic, anchor-asserted edits:
      fuxi_modem + fuxi_ipa + coachz_baseband + ...).
   2. lite_jobs[] in package/BootWatchdogPolicy.c: drop com.apple.CommCenter
      (lite=1 writes disabled.plist at boot; upstream disabled CommCenter, which
-     killed cellular from v103 on) and keep com.apple.PosterBoard disabled
-     (PosterBoard -> AegirPoster SIGABRT loop, CPU 100%, 82 C).
+     killed cellular from v103 on), keep com.apple.PosterBoard ENABLED so the
+     wallpaper renders, and disable only the Astronomy extension
+     (com.apple.NanoUniverse.AegirProxyApp.AegirPoster), whose Metal
+     tile/imageblock render pass the GPU runtime refuses (SIGABRT loop, 82 C).
   3. create /private/var/vm in the early Data seed: XNU's swapfile init runs
      before the real Data volume mounts and failed with "Failed to open swap
      file 30" because that directory did not exist in scratch-data.img.
@@ -167,7 +169,7 @@ def main():
                         bscript.write_text(s, encoding="utf-8")
                     print("[bb-v2] build script: GNSS loop replaced by Stage-7 COACHZ modem block")
 
-    # ---- 3. lite_jobs: re-enable CommCenter (cellular), keep PosterBoard off
+    # ---- 3. lite_jobs: re-enable CommCenter, enable PosterBoard, block Astronomy
     # lite=1 writes /private/var/db/com.apple.xpc.launchd/disabled.plist before
     # launchd starts. Upstream lite_jobs lists com.apple.CommCenter first, which
     # kills the whole cellular stack: from v103 on the daemon never ran, so no
@@ -175,10 +177,12 @@ def main():
     # the modem firmware were loaded. The v92 build that registered 460-11 ran
     # with CommCenter alive under lite=1. Remove it so CommCenter and
     # AppleBasebandManager can drive the COACHZ bridge.
-    # PosterBoard stays disabled: re-enabling it brings back the
-    # PosterBoard -> AegirPoster SIGABRT loop (the GPU runtime refuses Metal
-    # tile/imageblock render passes, CPU 100%, 82 C). The wallpaper therefore
-    # stays black until those render passes are implemented.
+    # PosterBoard itself must run: every iOS 26/27 wallpaper (built-in or
+    # photo) is rendered by a PosterBoard extension, and owner-dataprotect=1
+    # makes its poster store viable. Block only the Astronomy extension
+    # (AegirPoster), whose Metal tile/imageblock passes the GPU runtime refuses
+    # -- that was the SIGABRT loop. Other built-in providers (Unity, Colors,
+    # Gradient, Photos) can then be selected in Settings > Wallpaper.
     wd = root / "package" / "BootWatchdogPolicy.c"
     if not wd.is_file():
         problems.append("missing %s" % wd)
@@ -195,21 +199,24 @@ def main():
         else:
             print("[bb-v2] CommCenter already removed from lite_jobs")
         old = ' "com.apple.lskdd,com.apple.airplayd";'
-        new = ' "com.apple.lskdd,com.apple.airplayd,com.apple.PosterBoard";'
-        if "com.apple.PosterBoard" in s:
-            print("[bb-v2] PosterBoard already in lite_jobs")
+        new = (' "com.apple.lskdd,com.apple.airplayd,com.apple.NanoUniverse.AegirProxyApp,"\n'
+               ' "com.apple.NanoUniverse.AegirProxyApp.AegirPoster";')
+        if "com.apple.NanoUniverse.AegirProxyApp.AegirPoster" in s:
+            print("[bb-v2] Astronomy appex already in lite_jobs")
         elif s.count(old) == 1:
             s = s.replace(old, new, 1)
             wd_changed = True
-            print("[bb-v2] lite_jobs += com.apple.PosterBoard (zero cmdline cost)")
+            print("[bb-v2] lite_jobs += Astronomy (AegirPoster) only; PosterBoard stays enabled")
         else:
             problems.append("BootWatchdogPolicy.c: lite_jobs tail anchor not unique")
         if wd_changed and not args.check:
             wd.write_text(s, encoding="utf-8")
         if "com.apple.CommCenter" in s:
             problems.append("BootWatchdogPolicy.c: com.apple.CommCenter still in lite_jobs (no cellular)")
-        if "com.apple.lskdd,com.apple.airplayd,com.apple.PosterBoard" not in s:
-            problems.append("BootWatchdogPolicy.c: PosterBoard not disabled in lite_jobs")
+        if "com.apple.PosterBoard" in s:
+            problems.append("BootWatchdogPolicy.c: PosterBoard must NOT be disabled (wallpaper)")
+        if "com.apple.NanoUniverse.AegirProxyApp.AegirPoster" not in s:
+            problems.append("BootWatchdogPolicy.c: Astronomy AegirPoster not disabled in lite_jobs")
 
     # ---- 4. /private/var/vm + py3.15 plistlib fix in early Data seed --------
     # Apply both edits to the in-memory buffer and write ONCE (two write_text

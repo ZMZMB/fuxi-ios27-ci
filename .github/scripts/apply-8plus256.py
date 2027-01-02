@@ -38,7 +38,7 @@ import sys
 # becomes "qcom-usb-debug=1" + "qcom-usb-ctl=1" (31 B). The step runs AFTER this
 # script, so the budget below must already account for it when the workflow sets
 # FUXI_USB_DEBUG=1.
-USB_DEBUG_DELTA = 26
+USB_DEBUG_DELTA = 11
 # The dsr1 image appends " data-reset=1" to unixnu.toml args at assembly time.
 DSR1_DELTA = 13
 
@@ -279,7 +279,10 @@ def main():
                 "fuxi-ipa-smp2p=1", "sheng-ipa-hw=1", "fuxi-ipa-data=1",
                 "fuxi-ipa-txstatus=0",
             )
-            if all('"%s"' % a in board2 for a in BASEBAND_ARGS):
+            # Idempotence guard on the 7 core knobs only: fuxi-ipa-txstatus=0 is
+            # in the trim list below, so a second run must not treat its absence
+            # as "not injected yet" and append the whole block twice.
+            if all('"%s"' % a in board2 for a in BASEBAND_ARGS[:7]):
                 changes.append("kernel_args: QcomBaseband@V2 bring-up args already present")
             else:
                 # Remove the survey-mode knob before choosing the insertion
@@ -326,12 +329,16 @@ def main():
                  "kernel_args: dropped kt_fixed_zones=120 (-19 B, VM zone tuning default)"),
                 ("fuxi-ipa-txstatus=0", '  "fuxi-ipa-txstatus=0",\n',
                  "kernel_args: dropped fuxi-ipa-txstatus=0 (-20 B, driver treats unset as 0)"),
-                ("owner-dataprotect=1", '  "owner-dataprotect=1",\n',
-                 "kernel_args: dropped owner-dataprotect=1 (-20 B, only PosterBoard's poster store needs the class xattr)"),
                 ("-no_slto_panic", '  "-no_slto_panic",\n',
                  "kernel_args: dropped -no_slto_panic (-14 B, superseded by use_contiguous_hint=0; v110/v110b booted without it)"),
             ]
-            REQUIRED_ARGS = ("use_contiguous_hint=0", "owner-staged-apps=1")
+            #   owner-dataprotect=1 : native_dataprotect_emulated() in the
+            #     fuxi-ios27 patch (102_fuxi-ios27-bringup.patch). Without
+            #     it PosterBoard's poster store (created with NSFileProtectionNone)
+            #     reads back no class, judges the store not viable, and the
+            #     device has no wallpaper at all -- v110/v110b black screen.
+            REQUIRED_ARGS = ("use_contiguous_hint=0", "owner-staged-apps=1",
+                             "owner-dataprotect=1")
             over = final_cmdline is not None and len(final_cmdline.encode()) + extra + DSR1_DELTA > 1000
             for label, needle, msg in trims:
                 if not over:

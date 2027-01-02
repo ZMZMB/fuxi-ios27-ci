@@ -430,14 +430,16 @@ jobs:
           p = pathlib.Path('board.toml')
           text = p.read_text()
           old = '  "usb=1",\n'
-          new = '  "qcom-usb-debug=1",\n  "qcom-usb-ctl=1",\n'
+          new = '  "qcom-usb-debug=1",\n'
           if old not in text:
               raise SystemExit('Expected "usb=1" in board.toml kernel_args')
           updated = text.replace(old, new, 1)
           # The 1000 B hard limit (payload.py, DarwinBoot 1024 B buffer) is real.
-          # usb debug costs +26 B over "usb=1"; when fuxi-modem=1 pushed the base
-          # past the budget, drop the 30 B interrupt-masked-debug-mode=0 knob —
-          # the V60 recipe ran on real hardware without it.
+          # Serial log only needs qcom-usb-debug=1 (+11 B over "usb=1");
+          # qcom-usb-ctl=1 (diag/reboot control, +15 B) is dropped so
+          # owner-dataprotect=1, required for PosterBoard's poster store,
+          # fits alongside the cellular args. If still over budget, drop the
+          # 30 B interrupt-masked-debug-mode=0 knob.
           def cmdline_of(t):
               b = tomllib.loads(t)
               return ' '.join(b['payload']['kernel_args'])
